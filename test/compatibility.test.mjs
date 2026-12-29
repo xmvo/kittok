@@ -18,7 +18,7 @@ import { BackfillCategories, Category, GuessCategory } from '../src/categories.m
 import { DeleteExpiredAccounts } from '../src/accounts.mjs';
 import { HashIp, KeyRecord, NewSecurityKey } from '../src/ips.mjs';
 import { request as HttpRequest } from 'node:http';
-import { createServer } from 'node:net';
+import { connect, createServer } from 'node:net';
 import { inflateRawSync } from 'node:zlib';
 
 const Origin = 'http://127.0.0.1:13210';
@@ -40,6 +40,30 @@ async function Stop() {
 	if (Server?.exitCode === null) { const Exited = once(Server, 'exit'); Server.kill(); await Exited; }
 }
 function Auth(Extra = {}) { return { cookie: Cookie, 'x-csrf-token': Session.csrfToken, ...Extra }; }
+async function SignIn(Name) {
+	const Signed = await Login(Pool, Name, Password);
+	return { cookie: `kittok_session=${Signed.Token}`, 'x-csrf-token': Signed.Csrf };
+}
+async function Make(Name) {
+	const User = await CreateUser(Pool, { username: Name, password: Password }, 'closed', true);
+	return { ...User, headers: await SignIn(Name) };
+}
+const Admin = (Route, Body, Headers = Auth()) => Call('/_kittok/admin/' + Route, Body ? 'POST' : 'GET', Body, Headers);
+const Get = async (Path, Headers = Auth()) => (await Call(Path, 'GET', undefined, Headers)).json();
+const Post = async (Path, Headers = Auth()) => (await Call(Path, 'POST', undefined, Headers)).json();
+// As is either request headers or a user from Make()
+async function Im(As, Cmd, Field, Body = {}, Inbox = 0) {
+	const Response = await fetch(Origin + '/v1/kittok', { method: 'POST', headers: { ...(As.headers ?? As), 'content-type': 'application/x-protobuf' }, body: Proto.Encode('Request', { cmd: Cmd, sequence_id: '1', inbox_type: Inbox, body: { [Field]: Body } }) });
+	assert.equal(Response.status, 200);
+	return Proto.Decode('Response', Buffer.from(await Response.arrayBuffer()));
+}
+const Watch = async As => {
+	const Socket = new WebSocket(Origin.replace('http', 'ws') + '/ws/v2', { protocols: ['pbbp2'], headers: { ...As.headers, origin: Origin } });
+	Socket.binaryType = 'arraybuffer'; const Frames = []; let Pong;
+	Socket.onmessage = Event => { if (Event.data === 'hi') Pong?.(); else Frames.push(Proto.Decode('Response', Proto.Decode('Frame', new Uint8Array(Event.data)).payload)); };
+	await new Promise((Resolve, Reject) => { Socket.onopen = Resolve; Socket.onerror = Reject; });
+	return { Frames, Fence: () => new Promise((Resolve, Reject) => { const Timer = setTimeout(() => Reject(new Error('SocketFenceTimeout')), 2000); Pong = () => { clearTimeout(Timer); Resolve(); }; Socket.send('hi'); }), Close: () => Socket.readyState === 3 ? Promise.resolve() : new Promise(Resolve => { Socket.onclose = Resolve; Socket.close(); }) };
+};
 async function Call(Path, Method = 'GET', Body, Headers = {}) {
 	return fetch(Origin + Path, { method: Method, headers: { ...Headers, ...(Body ? { 'content-type': 'application/json' } : {}) }, body: Body ? JSON.stringify(Body) : undefined });
 }
@@ -269,19 +293,18 @@ test('original client like requests persist and never report is_digg equal to th
 	const Item = async () => (await (await Call('/api/recommend/item_list/', 'GET', undefined, Auth())).json()).itemList.find(Item => Item.id === VideoId);
 	assert.equal((await Digg(1, { cookie: Cookie })).status, 403);
 	const Unliked = await (await Digg(0)).json();
-	assert.equal(Unliked.status_code, 0); assert.notEqual(Unliked.is_digg, 0);
+	assert.equal(Unliked.status_code, 0); assert.equal(Unliked.is_digg, 1);
 	assert.equal((await Pool.query('SELECT * FROM likes WHERE user_id=$1 AND video_id=$2', [Owner.id, VideoId])).rowCount, 0);
 	assert.equal((await Item()).digged, false); assert.equal((await Item()).stats.diggCount, 0);
 	const Liked = await (await Digg(1)).json();
-	assert.equal(Liked.status_code, 0); assert.notEqual(Liked.is_digg, 1);
+	assert.equal(Liked.status_code, 0); assert.equal(Liked.is_digg, 0);
 	assert.equal((await Pool.query('SELECT * FROM likes WHERE user_id=$1 AND video_id=$2', [Owner.id, VideoId])).rowCount, 1);
 	assert.equal((await Item()).digged, true); assert.equal((await Item()).stats.diggCount, 1);
 	assert.equal((await Call(`/api/commit/item/digg/?aweme_id=1&type=1`, 'POST', undefined, Auth())).status, 404);
 });
 
 test('original client follow requests persist and return follow_status and relation from the database', async () => {
-	const Friendly = await Login(Pool, 'friend', Password);
-	const AsFriend = { cookie: `kittok_session=${Friendly.Token}`, 'x-csrf-token': Friendly.Csrf };
+	const AsFriend = await SignIn('friend');
 	const Follow = (Path, Type, Target, Headers) => Call(`${Path}?type=${Type}&action_type=${Type}&user_id=${Target.id}&sec_user_id=${Target.id}&from=18&channel_id=0&from_pre=0&fromWeb=1`, 'POST', undefined, Headers);
 	const RelationTo = async (Target, Headers) => (await (await Call(`/api/user/detail/?uniqueId=${Target.username}`, 'GET', undefined, Headers)).json()).userInfo.user.relation;
 	assert.equal((await Follow('/api/commit/follow/user/', 1, Friend, { cookie: Cookie })).status, 403);
@@ -384,12 +407,12 @@ test('liked and favorites tabs stay private and an account without collections r
 	assert.deepEqual((await (await Call(`/api/favorite/item_list/?secUid=${Owner.id}&count=30&cursor=0`, 'GET', undefined, Auth())).json()).itemList.map(Item => Item.id), [VideoId]);
 	assert.deepEqual((await (await Call(`/api/favorite/item_list/?secUid=${Owner.id}`)).json()).itemList, []);
 	assert.deepEqual((await (await Call(`/api/favorite/item_list/?secUid=${Friend.id}`, 'GET', undefined, Auth())).json()).itemList, []);
+	assert.deepEqual((await Get(`/api/favorite/item_list/?secUid=${Owner.id}`, await SignIn('friend'))).itemList, []);
 	assert.deepEqual(await (await Call(`/api/user/collection_list/?secUid=${Owner.id}&count=30&cursor=0`, 'GET', undefined, Auth())).json(), { statusCode: 0, status_code: 0, collectionList: [], cursor: '0', hasMore: false, total: '0' });
 });
 
 test('original client comment delete lets authors, video owners, and nobody else remove comments', async () => {
-	const Friendly = await Login(Pool, 'friend', Password);
-	const AsFriend = { cookie: `kittok_session=${Friendly.Token}`, 'x-csrf-token': Friendly.Csrf };
+	const AsFriend = await SignIn('friend');
 	const Publish = (Text, Headers, Reply = '0') => Call(`/api/comment/publish/?aweme_id=${VideoId}&text=${encodeURIComponent(Text)}&reply_id=${Reply}`, 'POST', undefined, Headers).then(Response => Response.json()).then(Result => Result.comment.cid);
 	const Delete = (Cid, Headers = Auth()) => Call(`/api/comment/delete/?cid=${Cid}`, 'POST', undefined, Headers);
 	const Mine = await Publish('Owner will delete this', Auth());
@@ -405,6 +428,11 @@ test('original client comment delete lets authors, video owners, and nobody else
 	assert.equal((await Delete(Mine)).status, 404);
 	assert.ok((await (await Call(`/api/comment/list/?aweme_id=${VideoId}&count=50`)).json()).comments.some(Comment => Comment.cid === Kept));
 	assert.equal((await Delete(Kept)).status, 200);
+	assert.equal((await Delete(await Publish('Author deletes this', AsFriend), AsFriend)).status, 200);
+	const FriendVideo = (await Pool.query("INSERT INTO videos(author_id, description, file_name, cover_name, width, height, duration, bytes) VALUES ($1, '', 'friend-delete.mp4', 'friend-delete.jpg', 1, 1, 1, 1) RETURNING id", [Friend.id])).rows[0].id;
+	const OnTheirs = (await Pool.query("INSERT INTO comments(video_id, author_id, body) VALUES ($1, $2, 'on their video') RETURNING id", [FriendVideo, Owner.id])).rows[0].id;
+	assert.equal((await Delete(OnTheirs, AsFriend)).status, 200);
+	await Pool.query('DELETE FROM videos WHERE id = $1', [FriendVideo]);
 });
 
 test('original client profile editing saves name, bio, and a re-encoded avatar that every user shape reads back', async () => {
@@ -414,6 +442,7 @@ test('original client profile editing saves name, bio, and a re-encoded avatar t
 	const Save = (Fields, Headers = Auth()) => fetch(Origin + '/api/update/profile/', { method: 'POST', headers: { ...Headers, 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ ...Fields, tt_csrf_token: Session.csrfToken }) });
 	assert.equal((await Upload(await readFile(Image), { cookie: Cookie })).status, 403);
 	assert.equal((await Upload(Buffer.from('not an image'))).status, 422);
+	const Theirs = await (await Upload(await readFile(Image), await SignIn('friend'))).json();
 	const First = await (await Upload(await readFile(Image))).json();
 	assert.equal(First.status_code, 0); assert.match(First.data.uri, new RegExp(`^avatar-${Owner.id}-[0-9a-f-]{36}\\.jpg$`));
 	const Served = await fetch(First.data.url_list[0]); assert.equal(Served.headers.get('content-type'), 'image/jpeg');
@@ -421,7 +450,7 @@ test('original client profile editing saves name, bio, and a re-encoded avatar t
 	assert.equal(Probe.streams[0].width, 200); assert.equal(Probe.streams[0].height, 200);
 	assert.deepEqual(await (await Save({ nickname: '   ' })).json(), { status_code: 2550, status_msg: 'InvalidNickname' });
 	assert.equal((await Save({ signature: 'x'.repeat(161) })).status, 400);
-	assert.equal((await Save({ avatar_uri: First.data.uri.replace(Owner.id, Friend.id) })).status, 400);
+	assert.equal((await Save({ avatar_uri: Theirs.data.uri })).status, 400);
 	assert.equal((await Save({ avatar_uri: `avatar-${Owner.id}-00000000-0000-0000-0000-000000000000.jpg` })).status, 400);
 	const Saved = await (await Save({ nickname: ' Kitten Owner ', signature: 'Making local videos', avatar_uri: First.data.uri })).json();
 	assert.equal(Saved.status_code, 0); assert.equal(Saved.user.nickname, 'Kitten Owner'); assert.equal(Saved.user.signature, 'Making local videos');
@@ -439,8 +468,7 @@ test('original client profile editing saves name, bio, and a re-encoded avatar t
 });
 
 test('original client username checks and changes enforce local username rules', async () => {
-	const Kitten = await Login(Pool, 'newkitten', Password);
-	const AsKitten = { cookie: `kittok_session=${Kitten.Token}`, 'x-csrf-token': Kitten.Csrf };
+	const AsKitten = await SignIn('newkitten');
 	const Check = async (Name, Headers = AsKitten) => (await (await Call(`/api/uniqueid/check/?unique_id=${encodeURIComponent(Name)}`, 'GET', undefined, Headers)).json()).is_valid;
 	assert.equal(await Check('newkitten'), true); assert.equal(await Check('owner'), false); assert.equal(await Check('Fresh_Name'), true);
 	assert.equal(await Check('ab'), false); assert.equal(await Check('has.dot'), false);
@@ -456,8 +484,7 @@ test('original client username checks and changes enforce local username rules',
 });
 
 test('original client notifications derive likes, comments, replies, and follows from the database with read state', async () => {
-	const Friendly = await Login(Pool, 'friend', Password);
-	const AsFriend = { cookie: `kittok_session=${Friendly.Token}`, 'x-csrf-token': Friendly.Csrf };
+	const AsFriend = await SignIn('friend');
 	const Publish = (Text, Headers, Reply = '0') => Call(`/api/comment/publish/?aweme_id=${VideoId}&text=${encodeURIComponent(Text)}&reply_id=${Reply}`, 'POST', undefined, Headers).then(Response => Response.json()).then(Result => Result.comment.cid);
 	const Mine = await Publish('Owner comment for notices', Auth());
 	await Call(`/api/commit/item/digg/?aweme_id=${VideoId}&type=1`, 'POST', undefined, AsFriend);
@@ -520,6 +547,8 @@ test('search finds local accounts and paginated feeds do not repeat the final vi
 });
 
 test('cross-origin writes, debug data, traversal, and unsupported APIs fail explicitly', async () => {
+	await writeFile(join(Directory, '.probe.png'), 'private');
+	assert.equal((await Call('/media/.probe.png')).status, 404);
 	assert.equal((await Call('/api/v1/session', 'POST', { username: 'owner', password: Password }, { origin: 'https://example.com' })).status, 403);
 	assert.equal((await Call('/_debug/unknown')).status, 403);
 	assert.equal((await Call('/api/unsupported/')).status, 501);
@@ -539,7 +568,6 @@ test('raw video uploads are transcoded, persist, and appear in the original feed
 });
 
 test('admin panel is admin-only and its actions suspend, change roles, manage invites, and remove content with files', async () => {
-	const Admin = (Route, Body, Headers = Auth()) => Call('/_kittok/admin/' + Route, Body ? 'POST' : 'GET', Body, Headers);
 	let Friendly = await Login(Pool, 'friend', Password);
 	const AsFriend = () => ({ cookie: `kittok_session=${Friendly.Token}`, 'x-csrf-token': Friendly.Csrf });
 	assert.equal((await fetch(Origin + '/admin', { redirect: 'manual' })).headers.get('location'), '/login');
@@ -593,7 +621,6 @@ test('admin panel is admin-only and its actions suspend, change roles, manage in
 });
 
 test('admin user pages show tracked security details, violations, comment lookups, and instance settings take effect', async () => {
-	const Admin = (Route, Body, Headers = Auth()) => Call('/_kittok/admin/' + Route, Body ? 'POST' : 'GET', Body, Headers);
 	const Client = { 'accept-language': 'fr-FR,fr;q=0.9', 'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Firefox/140.0' };
 	const Code = Token(); await Pool.query("INSERT INTO invites(token_hash, created_by, expires_at) VALUES ($1,$2,now()+interval '1 day')", [Hash(Code), Owner.id]);
 	assert.equal((await Call('/api/v1/users', 'POST', { username: 'tracked_kitten', displayName: 'Tracked', password: Password, invite: Code }, Client)).status, 201);
@@ -654,9 +681,7 @@ test('admin user pages show tracked security details, violations, comment lookup
 });
 
 test('original client reports reach the admin queue, deduplicate, and close together', async () => {
-	const Admin = (Route, Body, Headers = Auth()) => Call('/_kittok/admin/' + Route, Body ? 'POST' : 'GET', Body, Headers);
-	const Friendly = await Login(Pool, 'friend', Password);
-	const AsFriend = { cookie: `kittok_session=${Friendly.Token}`, 'x-csrf-token': Friendly.Csrf };
+	const AsFriend = await SignIn('friend');
 	const Reasons = await (await Call(`/node/report/reasons?report_type=video&object_id=${VideoId}&lang=en`)).json();
 	assert.equal(Reasons.statusCode, 0); assert.ok(Reasons.body.length >= 5);
 	assert.deepEqual(Object.keys(Reasons.body[0]).sort(), ['audit_type', 'next_reason', 'option', 'reason_code', 'reason_type', 'special_type', 'text']);
@@ -693,7 +718,8 @@ test('original client reports reach the admin queue, deduplicate, and close toge
 	assert.deepEqual((await (await Admin('tickets?type=user')).json()).tickets.map(Row => Row.type), ['user']);
 	const Review = await (await Admin(`tickets/video/${VideoId}`)).json();
 	assert.equal(Review.open.length, 2); assert.equal(Review.reports.length, 2); assert.ok(Review.content.file.startsWith(Origin + '/media/')); assert.ok(Review.owner.standing.thresholds);
-	assert.equal((await Admin('tickets/video/1')).status, 200);
+	const Missing = await (await Admin('tickets/video/1')).json();
+	assert.deepEqual([Missing.content, Missing.open, Missing.reports], [null, [], []]);
 	assert.equal((await (await Admin('console')).json()).counts.tickets, 2);
 	const Detail = await (await Admin(`users/${Owner.id}`)).json();
 	assert.equal(Detail.reportsAgainst.length, 3);
@@ -713,8 +739,7 @@ test('original client reports reach the admin queue, deduplicate, and close toge
 
 test('original client block requests persist, sever follows, and hide each side from the other', async () => {
 	const Grumpy = await CreateUser(Pool, { username: 'grumpy', displayName: 'Grumpy Cat', password: Password }, 'closed', true);
-	const Grumped = await Login(Pool, 'grumpy', Password);
-	const AsGrumpy = { cookie: `kittok_session=${Grumped.Token}`, 'x-csrf-token': Grumped.Csrf };
+	const AsGrumpy = await SignIn('grumpy');
 	const Block = (Target, Type, Headers) => Call(`/api/user/block/?sec_user_id=${Target.id}&block_type=${Type}&source=3`, 'POST', undefined, Headers);
 	const Follow = (Target, Headers) => Call(`/api/commit/follow/user/?type=1&action_type=1&user_id=${Target.id}&fromWeb=1`, 'POST', undefined, Headers);
 	const RelationTo = async (Target, Headers) => (await (await Call(`/api/user/detail/?uniqueId=${Target.username}`, 'GET', undefined, Headers)).json()).userInfo.user.relation;
@@ -905,9 +930,7 @@ test('message requests stay out of the inbox until accepted, and reported messag
 	const Asker = await CreateUser(Pool, { username: 'asker', displayName: 'Asker', password: Password }, 'closed', true);
 	const Host = await CreateUser(Pool, { username: 'host', displayName: 'Host', password: Password }, 'closed', true);
 	await Pool.query('UPDATE users SET dm_others = 2 WHERE id = $1', [Host.id]);
-	const Session = async Name => { const Signed = await Login(Pool, Name, Password); return { cookie: `kittok_session=${Signed.Token}`, 'x-csrf-token': Signed.Csrf }; };
-	const AsAsker = await Session('asker'), AsHost = await Session('host');
-	const Im = async (Headers, Cmd, Field, Body) => Proto.Decode('Response', Buffer.from(await (await fetch(`${Origin}/v1/kittok`, { method: 'POST', headers: { ...Headers, 'content-type': 'application/x-protobuf' }, body: Proto.Encode('Request', { cmd: Cmd, sequence_id: '1', inbox_type: 0, body: { [Field]: Body } }) })).arrayBuffer()));
+	const AsAsker = await SignIn('asker'), AsHost = await SignIn('host');
 	const Chat = (await Im(AsAsker, 609, 'create_conversation_v2_body', { conversation_type: 1, participants: [Host.id] })).body.create_conversation_v2_body.conversation;
 	const Sent = (await Im(AsAsker, 100, 'send_message_body', { conversation_short_id: Chat.conversation_short_id, conversation_type: 1, message_type: 7, content: '{"aweType":0,"text":"hi stranger"}', client_message_id: 'req-1' })).body.send_message_body;
 	assert.equal(Sent.status, 0);
@@ -925,7 +948,6 @@ test('message requests stay out of the inbox until accepted, and reported messag
 
 	const Report = await Call(`/aweme/v2/aweme/feedback/?${new URLSearchParams({ report_type: 'im', reason: 102, object_id: Chat.conversation_short_id, owner_id: Asker.id, msg_list: `${Sent.server_message_id},1` })}`, 'GET', undefined, AsHost);
 	assert.equal((await Report.json()).status_code, 0);
-	const Admin = Route => Call(`/_kittok/admin/${Route}`, 'GET', undefined, Auth());
 	const Ticket = (await (await Admin('tickets?type=message')).json()).tickets[0];
 	assert.deepEqual([Ticket.id, Ticket.preview, Ticket.owner.username, Ticket.top], [Sent.server_message_id, 'hi stranger', 'asker', 'harassment']);
 	const Review = await (await Admin(`tickets/message/${Sent.server_message_id}`)).json();
@@ -943,7 +965,6 @@ test('moderation gives warnings, per-feature strikes, timed feature restrictions
 	const Offender = await CreateUser(Pool, { username: 'offender', displayName: 'Offender', password: Password }, 'closed', true);
 	const Signed = await Login(Pool, 'offender', Password);
 	const As = { cookie: `kittok_session=${Signed.Token}`, 'x-csrf-token': Signed.Csrf };
-	const Admin = (Route, Body) => Call(`/_kittok/admin/${Route}`, Body ? 'POST' : 'GET', Body, Auth());
 	const Enforce = async Body => { const Sent = await Admin('enforce', Body); assert.equal(Sent.status, 200); return Sent.json(); };
 	const Comment = async Text => (await Call(`/api/comment/publish/?aweme_id=${VideoId}&text=${encodeURIComponent(Text)}&reply_id=0`, 'POST', undefined, As)).json();
 	const Listed = async () => (await (await Call(`/api/comment/list/?aweme_id=${VideoId}&count=50`)).json()).comments.map(Entry => Entry.cid);
@@ -1005,6 +1026,7 @@ test('moderation gives warnings, per-feature strikes, timed feature restrictions
 	assert.deepEqual(Pending.map(Row => [Row.username, Row.decision_id, Row.category]), [['offender', Struck.decision.id, 'harassment']]);
 	assert.equal((await Admin(`appeals/${Pending[0].id}/review`, { outcome: 'restored', reason: 'Context shows it was banter' })).status, 200);
 	assert.equal((await (await Admin(`users/${Offender.id}`)).json()).standing.strikes.total, 0);
+	assert.ok((await Listed()).includes(Second));
 	assert.match((await (await Call(`/api/notice/multi/?group_list=${encodeURIComponent(JSON.stringify([{ group: 661, count: 1, max_time: 0, min_time: 0 }]))}`, 'GET', undefined, As)).json()).notice_lists[0].notice_list[0].template_notice.notice.content, /^We reviewed your appeal and reversed our decision on your comment/);
 
 	await Enforce({ target_type: 'video', target_id: OwnVideo, category: 'misinformation', reason: 'Unverified health claims', content_action: 'fyf_ineligible' });
@@ -1027,7 +1049,7 @@ test('moderation gives warnings, per-feature strikes, timed feature restrictions
 	assert.ok((await Pool.query('SELECT suspended_at FROM users WHERE id = $1', [Offender.id])).rows[0].suspended_at);
 	assert.equal((await (await Call('/api/v1/session', 'GET', undefined, { cookie: As.cookie })).json()).user, null);
 	assert.equal((await (await Call(`/api/commit/follow/user/?type=1&user_id=${Offender.id}`, 'POST', undefined, Auth())).json()).status_code, 24);
-	assert.ok(!(await Listed()).includes(Second) && !(await Listed()).some(Cid => Cid === Third));
+	const Shown = await Listed(); assert.ok(!Shown.includes(Second) && !Shown.includes(Third));
 	const Denied = await (await fetch(Origin + '/passport/web/user/login/', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ account: 'offender', password: Password, mix_mode: '0' }) })).json();
 	assert.equal(Denied.data.error_code, 1091); assert.equal(Denied.data.user_id_str, Offender.id);
 	const Ticket = Denied.data.verify_ticket;
@@ -1071,6 +1093,18 @@ test('moderation gives warnings, per-feature strikes, timed feature restrictions
 	assert.equal((await (await Call('/api/inbox/notice_count/', 'GET', undefined, Auth())).json()).notice_count.find(Entry => Entry.group === 500).count, 0);
 });
 
+test('a connection reset during the websocket upgrade does not take the server down', async () => {
+	const Upgrade = `GET /ws/v2 HTTP/1.1\r\nHost: 127.0.0.1:13210\r\nOrigin: ${Origin}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: a2l0dG9ra2l0dG9ra2l0dA==\r\nCookie: kittok_session=${'0'.repeat(64)}\r\n\r\n`;
+	for (let Attempt = 0; Attempt < 25; Attempt++) {
+		const Socket = connect(13210, '127.0.0.1');
+		await once(Socket, 'connect');
+		Socket.write(Upgrade, () => Socket.resetAndDestroy());
+		await once(Socket, 'close');
+	}
+	await new Promise(Resolve => setTimeout(Resolve, 300));
+	assert.equal(Server.exitCode, null);
+});
+
 test('users, sessions, videos, and social data survive a server restart', async () => {
 	await Stop(); await Start();
 	const Current = await (await Call('/api/v1/session', 'GET', undefined, { cookie: Cookie })).json(); assert.equal(Current.user.uniqueId, 'owner');
@@ -1096,8 +1130,7 @@ test('only admins grant and remove persistent verification, with consistent nati
 	const Signed = await Login(Pool, 'owner', Password);
 	Cookie = `kittok_session=${Signed.Token}`; Session = { csrfToken: Signed.Csrf };
 	const Member = await CreateUser(Pool, { username: 'badge_kitten', displayName: 'Badge Kitten', password: Password }, 'closed', true);
-	const MemberSession = await Login(Pool, 'badge_kitten', Password);
-	const AsMember = { cookie: `kittok_session=${MemberSession.Token}`, 'x-csrf-token': MemberSession.Csrf };
+	const AsMember = await SignIn('badge_kitten');
 	const Endpoint = `/_kittok/admin/users/${Member.id}/verification`;
 	const Verify = (Verified, Headers = Auth()) => Call(Endpoint, 'POST', { verified: Verified }, Headers);
 	const Profile = () => Call('/api/user/detail/?uniqueId=badge_kitten').then(Response => Response.json());
@@ -1199,8 +1232,7 @@ test('pride flags are optional at signup, public, editable by their owner, and c
 
 test('admins manage profile flags and stored community badges without changing permissions or leaking identity into audit details', async () => {
 	const Target = (await Pool.query("SELECT id FROM users WHERE username='pride_kitten'")).rows[0];
-	const Signed = await Login(Pool, 'pride_kitten', Password);
-	const As = { cookie: `kittok_session=${Signed.Token}`, 'x-csrf-token': Signed.Csrf };
+	const As = await SignIn('pride_kitten');
 	const Write = (Body, Headers = Auth()) => Call(`/_kittok/admin/users/${Target.id}/badges`, 'POST', Body, Headers);
 	assert.equal((await Write({ userBadges: ['supporter'] }, As)).status, 404);
 	assert.equal((await Write({ userBadges: ['supporter'] }, {})).status, 404);
@@ -1235,26 +1267,9 @@ test('admins manage profile flags and stored community badges without changing p
 });
 
 test('native request inboxes arrive live, enforce the pending limit, and keep read status private until mutual consent', async () => {
-	const Make = async Name => {
-		const User = await CreateUser(Pool, { username: Name, password: Password }, 'closed', true);
-		const Signed = await Login(Pool, Name, Password);
-		return { ...User, headers: { cookie: `kittok_session=${Signed.Token}`, 'x-csrf-token': Signed.Csrf } };
-	};
 	const Host = await Make('privacy_host'), Peer = await Make('privacy_peer');
 	await Pool.query('UPDATE users SET dm_others=2 WHERE id=$1', [Host.id]);
-	const Im = async (As, Cmd, Field, Body = {}, Inbox = 0) => {
-		const Response = await fetch(Origin + '/v1/kittok', { method: 'POST', headers: { ...As.headers, 'content-type': 'application/x-protobuf' }, body: Proto.Encode('Request', { cmd: Cmd, sequence_id: '1', inbox_type: Inbox, body: { [Field]: Body } }) });
-		assert.equal(Response.status, 200);
-		return Proto.Decode('Response', Buffer.from(await Response.arrayBuffer()));
-	};
 	const Setting = (As, Value) => Call('/api/privacy/user/settings/update/v1', 'POST', { field: 'message_read_status', value: Value }, As.headers).then(Response => Response.json());
-	const Watch = async As => {
-		const Socket = new WebSocket(Origin.replace('http', 'ws') + '/ws/v2', { protocols: ['pbbp2'], headers: { ...As.headers, origin: Origin } });
-		Socket.binaryType = 'arraybuffer'; const Frames = []; let Pong;
-		Socket.onmessage = Event => { if (Event.data === 'hi') Pong?.(); else Frames.push(Proto.Decode('Response', Proto.Decode('Frame', new Uint8Array(Event.data)).payload)); };
-		await new Promise((Resolve, Reject) => { Socket.onopen = Resolve; Socket.onerror = Reject; });
-		return { Frames, Fence: () => new Promise((Resolve, Reject) => { const Timer = setTimeout(() => Reject(new Error('SocketFenceTimeout')), 2000); Pong = () => { clearTimeout(Timer); Resolve(); }; Socket.send('hi'); }), Close: () => new Promise(Resolve => { Socket.onclose = Resolve; Socket.close(); }) };
-	};
 	const HostSocket = await Watch(Host), PeerSocket = await Watch(Peer);
 	try {
 		const Chat = (await Im(Peer, 609, 'create_conversation_v2_body', { conversation_type: 1, participants: [Host.id] })).body.create_conversation_v2_body.conversation;
@@ -1334,8 +1349,7 @@ test('private accounts, follow requests, post audiences and comment permissions 
 	const Host = await CreateUser(Pool, { username: 'private_cat', password: Password }, 'closed', true);
 	const Peer = await CreateUser(Pool, { username: 'private_peer', password: Password }, 'closed', true);
 	const Outsider = await CreateUser(Pool, { username: 'private_outsider', password: Password }, 'closed', true);
-	const Headers = async User => { const Session = await Login(Pool, User.username, Password); return { cookie: `kittok_session=${Session.Token}`, 'x-csrf-token': Session.Csrf }; };
-	const H = await Headers(Host), P = await Headers(Peer), O = await Headers(Outsider);
+	const H = await SignIn(Host.username), P = await SignIn(Peer.username), O = await SignIn(Outsider.username);
 	const Id_ = await ImportVideo(Pool, Config, Host.id, join(Directory, 'input.mp4'), 'Private cat test');
 	const NativePrivate = Value => Call(`/api/privacy/user/private_account/update/v1?private_account=${Value}`, 'POST', undefined, H);
 	const Follow = (Headers, On = true) => Call(`/api/commit/follow/user/?user_id=${Host.id}&action_type=${On ? 1 : 0}`, 'POST', undefined, Headers);
@@ -1410,25 +1424,8 @@ test('private accounts, follow requests, post audiences and comment permissions 
 
 
 test('native single-message deletion is personal and unsending is sender-only, live, persistent and time-limited', async () => {
-	const Make = async Name => {
-		const User = await CreateUser(Pool, { username: Name, password: Password }, 'closed', true);
-		const Signed = await Login(Pool, Name, Password);
-		return { ...User, headers: { cookie: `kittok_session=${Signed.Token}`, 'x-csrf-token': Signed.Csrf } };
-	};
 
 	const Host = await Make('action_host'), Peer = await Make('action_peer'), Stranger = await Make('action_stranger');
-	const Im = async (As, Cmd, Field, Body = {}, Inbox = 0) => {
-		const Response = await fetch(Origin + '/v1/kittok', { method: 'POST', headers: { ...As.headers, 'content-type': 'application/x-protobuf' }, body: Proto.Encode('Request', { cmd: Cmd, sequence_id: '1', inbox_type: Inbox, body: { [Field]: Body } }) });
-		assert.equal(Response.status, 200);
-		return Proto.Decode('Response', Buffer.from(await Response.arrayBuffer()));
-	};
-	const Watch = async As => {
-		const Socket = new WebSocket(Origin.replace('http', 'ws') + '/ws/v2', { protocols: ['pbbp2'], headers: { ...As.headers, origin: Origin } });
-		Socket.binaryType = 'arraybuffer'; const Frames = []; let Pong;
-		Socket.onmessage = Event => { if (Event.data === 'hi') Pong?.(); else Frames.push(Proto.Decode('Response', Proto.Decode('Frame', new Uint8Array(Event.data)).payload)); };
-		await new Promise((Resolve, Reject) => { Socket.onopen = Resolve; Socket.onerror = Reject; });
-		return { Frames, Fence: () => new Promise((Resolve, Reject) => { const Timer = setTimeout(() => Reject(new Error('SocketFenceTimeout')), 2000); Pong = () => { clearTimeout(Timer); Resolve(); }; Socket.send('hi'); }), Close: () => Socket.readyState === 3 ? Promise.resolve() : new Promise(Resolve => { Socket.onclose = Resolve; Socket.close(); }) };
-	};
 
 	const PeerSocket = await Watch(Peer);
 	try {
@@ -1496,10 +1493,7 @@ test('privacy changes and concurrent follow requests remain consistent without f
 
 test('hashtags, mentions, related and explore feeds, comment labels, merged likes and reposts use the native shapes', async () => {
 	await CreateUser(Pool, { username: 'third_fan', displayName: 'Third Fan', password: Password }, 'closed', true);
-	const As = async Name => { const Signed = await Login(Pool, Name, Password); return { cookie: `kittok_session=${Signed.Token}`, 'x-csrf-token': Signed.Csrf }; };
-	const AsFriend = await As('friend'), AsThird = await As('third_fan');
-	const Get = async (Path, Headers = Auth()) => (await Call(Path, 'GET', undefined, Headers)).json();
-	const Post = async (Path, Headers = Auth()) => (await Call(Path, 'POST', undefined, Headers)).json();
+	const AsFriend = await SignIn('friend'), AsThird = await SignIn('third_fan');
 	const Detail = await Get('/api/challenge/detail/?challengeName=KitTok');
 	const Tag = Detail.challengeInfo.challenge;
 	assert.equal(Tag.title, 'kittok'); assert.ok(Detail.challengeInfo.stats.videoCount >= 1);
@@ -1508,7 +1502,8 @@ test('hashtags, mentions, related and explore feeds, comment labels, merged like
 	assert.equal(Tagged.challenges[0].id, Tag.id); assert.deepEqual(Tagged.contents[0].textExtra, Tagged.textExtra);
 	assert.deepEqual((await Get('/api/challenge/item_list/?challengeID=1')).itemList, []);
 	assert.equal((await Get('/api/challenge/detail/?challengeName=bad-tag')).statusCode, 10205);
-	assert.ok((await Get(`/api/related/item_list/?itemID=${VideoId}&count=16`)).itemList.every(Item => Item.id !== VideoId));
+	const Related = (await Get(`/api/related/item_list/?itemID=${VideoId}&count=16`)).itemList;
+	assert.ok(Related.length && Related.every(Item => Item.id !== VideoId));
 	assert.ok((await Get('/api/explore/item_list/?categoryType=120&count=8')).itemList.some(Item => Item.id === VideoId));
 	assert.deepEqual((await Get('/api/explore/item_list/?categoryType=104&count=8')).itemList, []);
 	const Page = await Get('/api/notice/multi/?group_list=' + encodeURIComponent(JSON.stringify([{ count: 20, is_mark_read: 1, group: 500, max_time: 0, min_time: 0 }])));
@@ -1543,10 +1538,7 @@ test('hashtags, mentions, related and explore feeds, comment labels, merged like
 });
 
 test('named collections hold your own favorites, respect privacy, and follow the native create, edit, move and delete calls', async () => {
-	const Signed = await Login(Pool, 'friend', Password);
-	const AsFriend = { cookie: `kittok_session=${Signed.Token}`, 'x-csrf-token': Signed.Csrf };
-	const Get = async (Path, Headers = Auth()) => (await Call(Path, 'GET', undefined, Headers)).json();
-	const Post = async (Path, Headers = Auth()) => (await Call(Path, 'POST', undefined, Headers)).json();
+	const AsFriend = await SignIn('friend');
 	assert.equal((await Get('/api/playlist/name_check?name=Road%20trip')).isValid, true);
 	assert.equal((await Get(`/api/playlist/name_check?name=${'x'.repeat(31)}`)).isValid, false);
 	await Post(`/api/item/collect/?itemId=${VideoId}&action=1`);
@@ -1578,8 +1570,7 @@ test('named collections hold your own favorites, respect privacy, and follow the
 
 test('the native inbox lists follow requests and approves them with from_user_id', async () => {
 	await CreateUser(Pool, { username: 'inbox_asker', displayName: 'Inbox Asker', password: Password }, 'closed', true);
-	const Signed = await Login(Pool, 'inbox_asker', Password);
-	const AsAsker = { cookie: `kittok_session=${Signed.Token}`, 'x-csrf-token': Signed.Csrf };
+	const AsAsker = await SignIn('inbox_asker');
 	await Pool.query('UPDATE users SET private_account = true WHERE id = $1', [Owner.id]);
 	assert.equal((await (await Call(`/api/commit/follow/user/?user_id=${Owner.id}&type=1`, 'POST', undefined, AsAsker)).json()).follow_status, 4);
 	const List = await (await Call(`/api/user/following/request/list/?user_id=${Owner.id}&count=20&max_time=0`, 'GET', undefined, Auth())).json();
@@ -1595,8 +1586,7 @@ test('the native inbox lists follow requests and approves them with from_user_id
 });
 
 test('avatar decorations come from the Discord catalog, are owner-editable, and serve cached images', async () => {
-	const Signed = await Login(Pool, 'pride_kitten', Password);
-	const As = { cookie: `kittok_session=${Signed.Token}`, 'x-csrf-token': Signed.Csrf };
+	const As = await SignIn('pride_kitten');
 	assert.deepEqual((await (await Call('/_kittok/decorations/catalog')).json()).collections, []);
 	const Collectibles = [
 		{ name: 'Cauldron Chaos', products: [
@@ -1641,8 +1631,7 @@ test('avatar decorations come from the Discord catalog, are owner-editable, and 
 });
 
 test('display name styles and nameplates use Discord ids, show in the badge lookup, and follow their switches', async () => {
-	const Signed = await Login(Pool, 'pride_kitten', Password);
-	const As = { cookie: `kittok_session=${Signed.Token}`, 'x-csrf-token': Signed.Csrf };
+	const As = await SignIn('pride_kitten');
 	const Style = (Body, Headers = As) => Call('/api/v1/profile/name-style', 'PATCH', Body, Headers);
 	const Plate = (Body, Headers = As) => Call('/api/v1/profile/nameplate', 'PATCH', Body, Headers);
 	assert.equal((await Style({ style: null }, {})).status, 401);
@@ -1698,10 +1687,12 @@ test('IPs are stored as hashes, sealed only for people who allow it, and shown t
 	};
 	const Sharing = await Join('sharing_kitten', 'kittok_ip_consent=1'), Private = await Join('private_kitten', 'kittok_ip_consent=0');
 	assert.deepEqual((await Pool.query("SELECT username, ip_consent FROM users WHERE username IN ('sharing_kitten', 'private_kitten') ORDER BY username")).rows.map(Row => [Row.username, Row.ip_consent]), [['private_kitten', false], ['sharing_kitten', true]]);
+	const Unasked = await CreateUser(Pool, { username: 'unasked_kitten', password: Password }, 'closed', true);
+	assert.equal((await Call('/api/v1/session', 'POST', { username: 'unasked_kitten', password: 'wrong-password-here' }, { cookie: 'kittok_ip_consent=1' })).status, 401);
+	assert.equal((await Pool.query('SELECT ip_consent FROM users WHERE id = $1', [Unasked.id])).rows[0].ip_consent, null);
 	const Stored = Id => Pool.query('SELECT ip_hash, ip_sealed FROM user_events WHERE user_id = $1 UNION ALL SELECT ip_hash, ip_sealed FROM sessions WHERE user_id = $1', [Id]).then(Result => Result.rows);
 	for (const Row of await Stored(Sharing.Id)) { assert.equal(Row.ip_hash, HashIp('127.0.0.1')); assert.ok(Row.ip_sealed?.length > 60); assert.ok(!Row.ip_sealed.includes('127.0.0.1')); }
 	for (const Row of await Stored(Private.Id)) { assert.equal(Row.ip_hash, HashIp('127.0.0.1')); assert.equal(Row.ip_sealed, null); }
-	const Admin = (Route, Body) => Call('/_kittok/admin/' + Route, Body ? 'POST' : 'GET', Body, Auth());
 	const Detail = await (await Admin(`users/${Sharing.Id}`)).json();
 	assert.equal(Detail.signup.ip, 'sealed'); assert.ok(Detail.sessions.every(Session => Session.ip === 'sealed'));
 	assert.ok(Detail.related.some(Row => Row.username === 'private_kitten' && Row.shared === 1 && !('ips' in Row)));
@@ -1725,7 +1716,6 @@ test('IPs are stored as hashes, sealed only for people who allow it, and shown t
 });
 
 test('admins can set the default profile photo and the mail server', async () => {
-	const Admin = (Route, Body) => Call('/_kittok/admin/' + Route, Body ? 'POST' : 'GET', Body, Auth());
 	const Plain = (await Pool.query('SELECT id FROM users WHERE avatar_name IS NULL ORDER BY id LIMIT 1')).rows[0].id;
 	const Photo = async () => (await (await Admin(`users/${Plain}`)).json()).user.avatar;
 	assert.match(await Photo(), /\/public\/avatar\.svg$/);
@@ -1758,9 +1748,11 @@ test('admins can set the default profile photo and the mail server', async () =>
 test('the comment box can list and search people to mention', async () => {
 	const Signed = await Login(Pool, 'pride_kitten', Password);
 	const As = { cookie: `kittok_session=${Signed.Token}` };
+	await Pool.query("INSERT INTO follows(follower_id, following_id) SELECT me.id, u.id FROM users me, users u WHERE me.username = 'pride_kitten' AND u.username = 'owner' ON CONFLICT DO NOTHING");
 	const Following = (await Pool.query("SELECT u.username FROM follows f JOIN users u ON u.id = f.following_id JOIN users me ON me.id = f.follower_id WHERE me.username = 'pride_kitten'")).rows.map(Row => Row.username);
 	const Default = await (await Call('/api/at/default/list/?cursor=0&count=25', 'GET', undefined, As)).json();
 	assert.equal(Default.status_code, 0);
+	assert.ok(Following.includes('owner'));
 	assert.deepEqual(Default.user_list.map(Entry => Entry.unique_id).sort(), Following.sort());
 	assert.deepEqual((await (await Call('/api/at/default/list/?cursor=0&count=25')).json()).user_list, []);
 	assert.deepEqual(await (await Call('/api/mention/recent/contact/list/v1/?mentionType=3', 'GET', undefined, As)).json(), { statusCode: 0, status_code: 0, userList: [] });
@@ -1817,8 +1809,11 @@ test('explore categories come from the upload choice or the caption and filter t
 	assert.ok((await Explore(104)).includes(VideoId)); assert.ok(!(await Explore(113)).includes(VideoId)); assert.ok((await Explore(120)).includes(VideoId));
 	assert.deepEqual(await Explore(5), []);
 	await Pool.query('UPDATE videos SET category = -1 WHERE id = $1', [VideoId]);
+	const { description } = (await Pool.query('SELECT description FROM videos WHERE id = $1', [VideoId])).rows[0];
+	await Pool.query("UPDATE videos SET description = '#minecraft' WHERE id = $1", [VideoId]);
 	await BackfillCategories(Pool);
 	assert.equal((await Pool.query('SELECT category FROM videos WHERE id = $1', [VideoId])).rows[0].category, GuessCategory((await Pool.query('SELECT description FROM videos WHERE id = $1', [VideoId])).rows[0].description));
+	await Pool.query('UPDATE videos SET description = $2 WHERE id = $1', [VideoId, description]);
 });
 
 test('pinned videos lead the native Latest tab, Popular and Oldest sort for real, and pins stop at three', async () => {
@@ -1913,9 +1908,7 @@ test('direct message reactions and replies use the client\'s own commands, push 
 	const Beta = await CreateUser(Pool, { username: 'react_beta', password: Password }, 'closed', true);
 	await CreateUser(Pool, { username: 'react_gamma', password: Password }, 'closed', true);
 	await Pool.query('INSERT INTO follows(follower_id, following_id) VALUES ($1, $2), ($2, $1)', [Alpha.id, Beta.id]);
-	const Session = async Name => { const Signed = await Login(Pool, Name, Password); return { cookie: `kittok_session=${Signed.Token}`, 'x-csrf-token': Signed.Csrf }; };
-	const AsAlpha = await Session('react_alpha'), AsBeta = await Session('react_beta'), AsGamma = await Session('react_gamma');
-	const Im = async (Headers, Cmd, Field, Body) => Proto.Decode('Response', Buffer.from(await (await fetch(`${Origin}/v1/kittok`, { method: 'POST', headers: { ...Headers, 'content-type': 'application/x-protobuf' }, body: Proto.Encode('Request', { cmd: Cmd, sequence_id: '1', inbox_type: 0, body: { [Field]: Body } }) })).arrayBuffer()));
+	const AsAlpha = await SignIn('react_alpha'), AsBeta = await SignIn('react_beta'), AsGamma = await SignIn('react_gamma');
 	const Chat = (await Im(AsAlpha, 609, 'create_conversation_v2_body', { conversation_type: 1, participants: [Beta.id] })).body.create_conversation_v2_body.conversation;
 	const Sent = (await Im(AsAlpha, 100, 'send_message_body', { conversation_short_id: Chat.conversation_short_id, conversation_type: 1, message_type: 7, content: '{"aweType":0,"text":"react to me"}', client_message_id: 'react-1' })).body.send_message_body;
 	const Socket = new WebSocket(Origin.replace('http', 'ws') + '/ws/v2', { protocols: ['pbbp2'], headers: { ...AsAlpha, origin: Origin } });
@@ -1954,9 +1947,11 @@ test('direct message reactions and replies use the client\'s own commands, push 
 	assert.equal((await Quoted()).referenced_message_status, 3);
 	await Pool.query("UPDATE messages SET recalled_at = NULL WHERE id = $1", [Sent.server_message_id]);
 	const Elsewhere = (await Im(AsGamma, 609, 'create_conversation_v2_body', { conversation_type: 1, participants: [Alpha.id] })).body.create_conversation_v2_body;
-	const Outside = (await Im(AsAlpha, 100, 'send_message_body', { conversation_short_id: Chat.conversation_short_id, conversation_type: 1, message_type: 7, content: '{"aweType":703,"text":"bad quote"}', client_message_id: 'reply-2', ref_msg_info: { referenced_message_id: '1' } })).body.send_message_body;
+	const Other = Elsewhere.conversation;
+	const Foreign = (await Im(AsGamma, 100, 'send_message_body', { conversation_short_id: Other.conversation_short_id, conversation_type: 1, message_type: 7, content: '{"aweType":0,"text":"elsewhere"}', client_message_id: 'elsewhere-1' })).body.send_message_body;
+	assert.ok(Foreign.server_message_id);
+	const Outside = (await Im(AsAlpha, 100, 'send_message_body', { conversation_short_id: Chat.conversation_short_id, conversation_type: 1, message_type: 7, content: '{"aweType":703,"text":"bad quote"}', client_message_id: 'reply-2', ref_msg_info: { referenced_message_id: Foreign.server_message_id } })).body.send_message_body;
 	assert.equal((await Thread(AsAlpha)).find(Message => Message.server_message_id === Outside.server_message_id).reference_info, undefined);
-	assert.ok(Elsewhere);
 	const Settings = (await (await Call('/_kittok/admin/settings', 'GET', undefined, Auth())).json()).misc;
 	assert.equal((await Call('/_kittok/admin/settings/misc', 'POST', { value: { ...Settings, messageReactions: false } }, Auth())).status, 200);
 	assert.equal((await React(AsBeta, [{ operation: 0, key: 'e:😂', value: '' }])).body.modify_message_property_body.status, 3);
@@ -2001,6 +1996,22 @@ test('deactivating hides an account until its owner logs back in, and deletion r
 	await Pool.query('UPDATE users SET deactivated_at = now(), suspended_at = now() WHERE id = $1', [Banned.id]);
 	assert.equal((await Call(`/_kittok/admin/users/${Banned.id}/suspend`, 'POST', { category: 'spam', reason: 'Banned while deactivated' }, Auth())).status, 200);
 	await assert.rejects(Login(Pool, 'banned_leaver', Password), /AccountSuspended/);
+	assert.equal((await Call(`/_kittok/admin/users/${Banned.id}/unsuspend`, 'POST', { reason: 'Appeal accepted' }, Auth())).status, 200);
+	assert.equal((await Pool.query('SELECT suspended_at IS NOT NULL AS hidden FROM users WHERE id = $1', [Banned.id])).rows[0].hidden, true);
+	await Pool.query("UPDATE users SET delete_after = now() + interval '1 day' WHERE id = $1", [Banned.id]);
+	const Returned = await Login(Pool, 'banned_leaver', Password);
+	assert.deepEqual((await Pool.query('SELECT suspended_at, deactivated_at, delete_after FROM users WHERE id = $1', [Banned.id])).rows[0], { suspended_at: null, deactivated_at: null, delete_after: null });
+	// the state the old ban reversal left behind: never deleted, and healed by the next login
+	await Pool.query("UPDATE users SET deactivated_at = now(), delete_after = now() - interval '1 minute' WHERE id = $1", [Banned.id]);
+	assert.equal(await DeleteExpiredAccounts(Pool, Config), 0);
+	await Login(Pool, 'banned_leaver', Password);
+	assert.equal((await Pool.query('SELECT delete_after FROM users WHERE id = $1', [Banned.id])).rows[0].delete_after, null);
+	const Cookies = { cookie: `kittok_session=${Returned.Token}` };
+	const Live = async () => (await (await Call('/api/v1/session', 'GET', undefined, Cookies)).json()).user !== null;
+	await fetch(`${Origin}/logout`, { redirect: 'manual', headers: { ...Cookies, 'sec-fetch-site': 'cross-site' } });
+	assert.equal(await Live(), true);
+	assert.match((await fetch(`${Origin}/logout`, { redirect: 'manual', headers: Cookies })).headers.get('set-cookie'), /Max-Age=0/);
+	assert.equal(await Live(), false);
 });
 
 test('download your data builds a TXT or JSON archive with your own videos after a password check', async () => {
@@ -2053,9 +2064,7 @@ test('photo and video messages upload through Kittok, render as native cards, an
 	const Beta = await CreateUser(Pool, { username: 'media_beta', password: Password }, 'closed', true);
 	await CreateUser(Pool, { username: 'media_gamma', password: Password }, 'closed', true);
 	await Pool.query('INSERT INTO follows(follower_id, following_id) VALUES ($1, $2), ($2, $1)', [Alpha.id, Beta.id]);
-	const Session = async Name => { const Signed = await Login(Pool, Name, Password); return { cookie: `kittok_session=${Signed.Token}`, 'x-csrf-token': Signed.Csrf }; };
-	const AsAlpha = await Session('media_alpha'), AsBeta = await Session('media_beta'), AsGamma = await Session('media_gamma');
-	const Im = async (Headers, Cmd, Field, Body) => Proto.Decode('Response', Buffer.from(await (await fetch(`${Origin}/v1/kittok`, { method: 'POST', headers: { ...Headers, 'content-type': 'application/x-protobuf' }, body: Proto.Encode('Request', { cmd: Cmd, sequence_id: '1', inbox_type: 0, body: { [Field]: Body } }) })).arrayBuffer()));
+	const AsAlpha = await SignIn('media_alpha'), AsBeta = await SignIn('media_beta'), AsGamma = await SignIn('media_gamma');
 	assert.equal((await Im(AsAlpha, 2059, 'media_upload_config_request_body', {})).body.media_upload_config_response_body.configs.length, 2);
 	const Photo = join(Directory, 'dm-photo.png'), Clip = join(Directory, 'dm-clip.mp4');
 	assert.equal(spawnSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=red:s=64x48', '-frames:v', '1', Photo]).status, 0);
@@ -2155,6 +2164,8 @@ test('group chats are made of friends, live in the group inbox, and post native 
 	assert.equal((await Call('/api/v1/im/groups', 'POST', { members: [Users.grp_c.id, Users.grp_d.id], name: 'Two' }, As.grp_b)).status, 200);
 	assert.deepEqual((await (await Call('/api/v1/im/groups', 'GET', undefined, As.grp_c)).json()).groups.map(Room => Room.title), ['Two']);
 	assert.deepEqual((await (await Call('/api/v1/im/groups/friends', 'GET', undefined, As.grp_x)).json()).friends, []);
+	const Friends = (await (await Call('/api/v1/im/groups/friends', 'GET', undefined, As.grp_b)).json()).friends.map(Friend => Friend.id);
+	assert.ok(Friends.includes(Users.grp_c.id) && Friends.includes(Users.grp_d.id));
 	assert.equal((await Call(`/api/v1/im/groups/${Short}/members/${Users.grp_d.id}`, 'DELETE', undefined, { cookie: As.grp_d.cookie })).status, 403);
 });
 
@@ -2223,7 +2234,8 @@ test('stories show for 24 hours in the tray of people who follow you, start at t
 	assert.deepEqual([Viewers.storyViewerList.map(Entry => Entry.user.user.uniqueId), Viewers.totalViewers], [['story_b'], '1']);
 	assert.equal((await Call(`/api/story/viewer_list/?storyId=${Stories[0]}`, 'GET', undefined, As.story_b)).status, 404);
 	assert.equal((await Call(`/api/item/detail/?itemId=${Expired}`, 'GET', undefined, As.story_b)).status, 404);
-	assert.ok(!(await Items('cursor=0')).itemList.some(Item => Item.id === Expired));
+	const Unexpired = (await Items('cursor=0')).itemList;
+	assert.ok(Unexpired.length && !Unexpired.some(Item => Item.id === Expired));
 	const Uploaded = await fetch(Origin + '/api/v1/videos?description=My%20story&story=1', { method: 'POST', headers: { ...As.story_a, 'content-type': 'video/mp4' }, body: await readFile(join(Directory, 'input.mp4')) });
 	assert.equal(Uploaded.status, 201);
 	assert.ok((await Pool.query('SELECT story_expires_at > now() + interval \'23 hours\' AS fresh FROM videos WHERE id = $1', [(await Uploaded.json()).id])).rows[0].fresh);
@@ -2256,11 +2268,9 @@ test('misc switches turn Kittok features off and back on without a restart', asy
 test('tiktok studio lists your posts, comments, and daily insights, and edits, pins, and deletes your posts', async () => {
 	const Post = (Path, Body) => Call(Path, 'POST', Body, Auth());
 	assert.equal((await fetch(Origin + '/tiktokstudio', { redirect: 'manual', headers: { accept: 'text/html' } })).headers.get('location'), '/login?redirect_url=%2Ftiktokstudio');
-	if (await readFile(join(ClientDir, 'studio.html')).catch(() => null)) {
-		const Page = await (await Call('/tiktokstudio/content', 'GET', undefined, Auth({ accept: 'text/html' }))).text();
-		const Context = ReadJsonScript(Page, '__Creator_Center_Context__');
-		assert.equal(Context.error, undefined); assert.ok(Page.includes('/_kittok/bridge.js') && !Page.includes('privacy_protection_framework'));
-	}
+	const Page = await (await Call('/tiktokstudio/content', 'GET', undefined, Auth({ accept: 'text/html' }))).text();
+	const Studio = ReadJsonScript(Page, '__Creator_Center_Context__');
+	assert.equal(Studio.error, undefined); assert.ok(Page.includes('/_kittok/bridge.js') && !Page.includes('privacy_protection_framework'));
 	const Context = await (await Call('/node-webapp/api/common-app-context', 'GET', undefined, Auth())).json();
 	assert.equal(Context.user.uniqueId, 'owner');
 	const Extra = await ImportVideo(Pool, Config, Owner.id, join(Directory, 'input.mp4'), 'studio scratch');
@@ -2275,6 +2285,7 @@ test('tiktok studio lists your posts, comments, and daily insights, and edits, p
 	const Profile = await (await Call('/tiktokstudio/api/web/user', 'GET', undefined, Auth())).json();
 	assert.equal(Profile.userExtra.isU16, false); assert.equal(Profile['tt-csrf-token'], Session.csrfToken);
 	assert.equal(typeof (await (await Call(`/tiktokstudio/api/web/counter/getHashCount?userId=${Owner.id}`, 'GET', undefined, Auth())).json()).CountData[Owner.id].item_count, 'number');
+	assert.ok((await (await Call(`/tiktokstudio/api/web/counter/getHashCount?userId=${Owner.id}`, 'GET', undefined, Auth())).json()).CountData[Owner.id].item_count > 0);
 	assert.equal(typeof (await (await Call(`/tiktokstudio/api/web/relation/multiGetFollowRelationCount?userId=${Owner.id}`, 'GET', undefined, Auth())).json()).FollowerCount[Owner.id], 'number');
 	const Insight = await (await Call(`/aweme/v2/data/insight/?type_requests=${encodeURIComponent(JSON.stringify([{ insigh_type: 'vv_history', days: 16, end_days: 1 }, { insigh_type: 'pv_history', days: 16, end_days: 1 }]))}`, 'GET', undefined, Auth())).json();
 	assert.equal(Insight.vv_history.length, 16); assert.ok(Insight.pv_history.every(Day => Day.status === 0 && Day.value === 0));
@@ -2286,9 +2297,10 @@ test('tiktok studio lists your posts, comments, and daily insights, and edits, p
 	assert.equal((await Post('/tiktok/creator/top/item/create/v1/', { item_id: Extra })).status, 200);
 	assert.ok((await Pool.query('SELECT pinned_at FROM videos WHERE id = $1', [Extra])).rows[0].pinned_at);
 	assert.equal((await Post('/tiktok/creator/top/item/delete/v1/', { item_id: Extra })).status, 200);
+	assert.equal((await Pool.query('SELECT pinned_at FROM videos WHERE id = $1', [Extra])).rows[0].pinned_at, null);
 	assert.equal((await Call(`/tiktok/creator/item/delete/v1/?item_id=${Extra}`, 'DELETE', undefined, Auth())).status, 200);
 	assert.equal((await Pool.query('SELECT 1 FROM videos WHERE id = $1', [Extra])).rowCount, 0);
-	assert.equal((await Call(`/tiktok/creator/item/delete/v1/?item_id=${VideoId}`, 'DELETE', undefined, { cookie: (await Call('/api/v1/session', 'POST', { username: 'friend', password: Password })).headers.get('set-cookie').split(';')[0] })).status, 403);
+	assert.equal((await Call(`/tiktok/creator/item/delete/v1/?item_id=${VideoId}`, 'DELETE', undefined, await SignIn('friend'))).status, 404);
 	await Pool.query("DELETE FROM comments WHERE body = 'studio comment'");
 });
 
@@ -2325,7 +2337,7 @@ test('studio uploads a video, publishes it through the project api, and edits ca
 	assert.match(Cover.uri, /^studio-/);
 	const Friendly = { cookie: (await Call('/api/v1/session', 'POST', { username: 'friend', password: Password })).headers.get('set-cookie').split(';')[0] };
 	const Request = Uri => ({ post_common_info: { post_type: 3 }, feature_common_info_list: [{ privacy_setting_info: { visibility_type: 1, allow_comment: 0 } }], single_post_req_list: [{ video_id: Uri, single_post_feature_info: { text: 'native studio post #kittok', cover_info: { cover_uri: Cover.uri } } }] });
-	assert.equal((await Call('/tiktok/web/project/post/v1/', 'POST', Request(Video.uri), Friendly)).status, 403);
+	assert.equal((await Call('/tiktok/web/project/post/v1/', 'POST', Request(Video.uri), await SignIn('friend'))).status, 404);
 	const Posted = await (await Call('/tiktok/web/project/post/v1/', 'POST', Request(Video.uri), Auth())).json();
 	assert.match(Posted.project_id, /^kittok-\d+$/);
 	assert.equal((await Call('/tiktok/web/project/post/v1/', 'POST', Request(Video.uri), Auth())).status, 404);

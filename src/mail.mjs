@@ -54,11 +54,9 @@ export async function SendMail(Config, { To, Subject, Text, Html }) {
 		await Smtp.Reply([220]);
 		const Name = new URL(Config.Origin).hostname;
 		let Features = await Smtp.Send(`EHLO ${Name}`, [250]);
-		if (!Implicit) {
-			const Local = ['localhost', '127.0.0.1', '[::1]'].includes(Host);
-			if (!Features.some(Line => /STARTTLS/i.test(Line)) && !Local) throw new Error('SmtpNoStartTls');
-		}
-		if (!Implicit && Features.some(Line => /STARTTLS/i.test(Line))) {
+		const StartTls = !Implicit && Features.some(Line => /STARTTLS/i.test(Line));
+		if (!Implicit && !StartTls && !['localhost', '127.0.0.1', '[::1]'].includes(Host)) throw new Error('SmtpNoStartTls');
+		if (StartTls) {
 			await Smtp.Send('STARTTLS', [220]);
 			Smtp.Release();
 			const Upgraded = Secure({ socket: Socket, servername: Host });

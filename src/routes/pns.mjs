@@ -13,13 +13,13 @@ const Tick = encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox
 function Page(Title, Dark, Body, Csrf, Script) {
 	return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${Escape(Title)}</title>
 <style>${Font('TikTokFont-Regular', 400)}${Font('TikTokFont-Semibold', 600)}${Font('TikTokFont-Bold', 700)}${Font('TikTokDisplayFont-Bold', 700)}
-:root{--text:${Dark ? 'rgba(255,255,255,.9)' : 'rgba(22,24,35,1)'};--text-2:${Dark ? 'rgba(255,255,255,.6)' : 'rgba(22,24,35,.6)'};--field:${Dark ? 'rgba(255,255,255,.12)' : 'rgba(22,24,35,.06)'};--line:${Dark ? 'rgba(255,255,255,.12)' : 'rgba(22,24,35,.12)'};--neutral:${Dark ? 'rgba(255,255,255,.12)' : 'rgba(22,24,35,.06)'}}
+:root{--text:${Dark ? 'rgba(255,255,255,.9)' : 'rgba(22,24,35,1)'};--text-2:${Dark ? 'rgba(255,255,255,.6)' : 'rgba(22,24,35,.6)'};--field:${Dark ? 'rgba(255,255,255,.12)' : 'rgba(22,24,35,.06)'};--line:${Dark ? 'rgba(255,255,255,.12)' : 'rgba(22,24,35,.12)'}}
 *{box-sizing:border-box}html,body{margin:0;background:transparent;color:var(--text);font:15px/1.45 TikTokFont,Arial,Tahoma,sans-serif;-webkit-font-smoothing:antialiased}
 main{max-width:560px;margin:0 auto;padding:24px 24px 32px}h1{margin:0 0 8px;font:700 24px/1.25 TikTokDisplayFont,TikTokFont,Arial,sans-serif}h2{margin:24px 0 4px;font:600 16px/1.4 TikTokFont,Arial,sans-serif}p{margin:0 0 12px;color:var(--text-2)}
 ul{margin:20px 0;padding:0;list-style:none;border-top:1px solid var(--line)}li{display:flex;gap:12px;padding:14px 0;border-bottom:1px solid var(--line)}li svg{flex:none;margin-top:2px}li span{color:var(--text)}
 label{display:block;margin:20px 0 8px;font-weight:600}input{width:100%;height:44px;padding:0 12px;border:0;border-radius:8px;background:var(--field);color:var(--text);font:inherit;outline:0}input:focus{box-shadow:0 0 0 1px var(--text-2)}
 .Error{min-height:20px;margin:8px 0 0;color:#FF4C3A;font-size:14px}.Error:empty{min-height:0}.Actions{display:flex;flex-direction:column;gap:12px;margin-top:20px}
-button{height:44px;border:0;border-radius:8px;font:600 16px TikTokFont,Arial,sans-serif;cursor:pointer}button:disabled{opacity:.5;cursor:default}.Primary{background:#FE2C55;color:#fff}.Secondary{background:var(--neutral);color:var(--text)}
+button{height:44px;border:0;border-radius:8px;font:600 16px TikTokFont,Arial,sans-serif;cursor:pointer}button:disabled{opacity:.5;cursor:default}.Primary{background:#FE2C55;color:#fff}.Secondary{background:var(--field);color:var(--text)}
 a{color:inherit;font-weight:600}:focus-visible{outline:2px solid #25F4EE;outline-offset:2px}
 .Tabs{display:flex;margin:20px 0 8px;border-bottom:1px solid var(--line)}[role=tab]{flex:1;border-radius:0;background:none;color:var(--text-2)}[role=tab][aria-selected=true]{color:var(--text);box-shadow:inset 0 -2px var(--text)}
 .Choice,.Check{display:flex;align-items:center;gap:12px;margin:0;padding:10px 0;font-weight:400;cursor:pointer}.Choice span,.Files div{display:flex;flex-direction:column;min-width:0}.Choice b{font-weight:600}small{color:var(--text-2);font-size:14px}
@@ -32,7 +32,7 @@ fieldset{margin:0 0 0 32px;padding:0;border:0}legend{position:absolute;width:1px
 const Main = document.querySelector('main'), Post = Action => parent.postMessage({ action: Action }, location.origin);
 const Failed = Code => ({ InvalidPassword: 'Incorrect password. Try again.', LastAdmin: 'You are the only admin here. Make someone else an admin first.', TryLater: 'Too many attempts. Try again later.', ExportExpired: 'This file expired. Request your data again.', NotLoggedIn: 'Log in again to continue.' })[Code] ?? 'Something went wrong. Try again.';
 for (const Back of document.querySelectorAll('[data-back]')) Back.addEventListener('click', () => Post('navigateBack'));
-${Script ?? ''}
+${Script}
 </script>`;
 }
 
@@ -153,6 +153,10 @@ export async function Pns(Context) {
 	}
 	if (Path === '/logout') {
 		RequireMethod(Request, ['GET', 'HEAD']);
+		if (User && Request.method === 'GET' && Request.headers['sec-fetch-site'] !== 'cross-site') {
+			await Pool.query('DELETE FROM sessions WHERE token_hash = $1', [User.token_hash]);
+			Response.setHeader('set-cookie', SessionCookie(Config, '', true));
+		}
 		Response.writeHead(303, { location: '/' }); Response.end(); return true;
 	}
 	if (Path === '/api/v1/account/data') {

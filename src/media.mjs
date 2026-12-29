@@ -72,42 +72,34 @@ export async function TranscodeVideo(Config, Input, MaxBytes, MaxSeconds) {
 		const OutputProbe = JSON.parse(await Run(Config.FFprobe, ['-v', 'error', '-show_streams', '-of', 'json', Video]));
 		const OutputTrack = OutputProbe.streams.find(Track => Track.codec_type === 'video');
 		const Info = await stat(Video);
-		return { VideoName, CoverName, Width: OutputTrack.width, Height: OutputTrack.height, Duration: Math.min(Duration, MaxSeconds), Bytes: Info.size };
+		return { VideoName, CoverName, Width: OutputTrack.width, Height: OutputTrack.height, Duration, Bytes: Info.size };
 	} catch (Error) {
 		await Promise.allSettled([rm(Video, { force: true }), rm(Cover, { force: true })]);
 		throw Error;
 	}
 }
 
-export async function SaveAvatar(Config, UserId, Bytes) {
+async function ConvertImage(Config, Bytes, Name, Filter, Output = []) {
 	await mkdir(join(Config.MediaDir, '.incoming'), { recursive: true });
 	const Input = join(Config.MediaDir, '.incoming', randomUUID());
-	const Name = `avatar-${UserId}-${randomUUID()}.jpg`;
 	const Whitelist = ['-protocol_whitelist', 'file', '-format_whitelist', 'png_pipe,jpeg_pipe,webp_pipe'];
 	try {
 		await writeFile(Input, Bytes, { flag: 'wx', mode: 0o600 });
 		const Track = JSON.parse(await Run(Config.FFprobe, ['-v', 'error', ...Whitelist, '-show_streams', '-of', 'json', Input], 'InvalidImage')).streams?.[0];
 		if (!Track || Track.width > 4096 || Track.height > 4096) throw new HttpError(422, 'InvalidImage');
 		await Run(Config.FFmpeg, ['-hide_banner', '-loglevel', 'error', '-nostdin', ...Whitelist, '-i', Input, '-frames:v', '1', '-map_metadata', '-1',
-			'-vf', 'scale=200:200:force_original_aspect_ratio=increase,crop=200:200', '-q:v', '3', '-threads', '1', '-n', join(Config.MediaDir, Name)], 'InvalidImage');
+			'-vf', Filter, ...Output, '-threads', '1', '-n', join(Config.MediaDir, Name)], 'InvalidImage');
 		return Name;
 	} finally { await rm(Input, { force: true }); }
 }
 
-export async function SaveBrandImage(Config, Slot, Bytes) {
-	await mkdir(join(Config.MediaDir, '.incoming'), { recursive: true });
-	const Input = join(Config.MediaDir, '.incoming', randomUUID());
-	const Name = `brand-${Slot}-${randomUUID()}.png`;
-	const Whitelist = ['-protocol_whitelist', 'file', '-format_whitelist', 'png_pipe,jpeg_pipe,webp_pipe'];
+export const SaveAvatar = (Config, UserId, Bytes) => ConvertImage(Config, Bytes, `avatar-${UserId}-${randomUUID()}.jpg`,
+	'scale=200:200:force_original_aspect_ratio=increase,crop=200:200', ['-q:v', '3']);
+
+export function SaveBrandImage(Config, Slot, Bytes) {
 	const [Width, Height] = Slot.startsWith('wordmark') ? [1200, 400] : [512, 512];
-	try {
-		await writeFile(Input, Bytes, { flag: 'wx', mode: 0o600 });
-		const Track = JSON.parse(await Run(Config.FFprobe, ['-v', 'error', ...Whitelist, '-show_streams', '-of', 'json', Input], 'InvalidImage')).streams?.[0];
-		if (!Track || Track.width > 4096 || Track.height > 4096) throw new HttpError(422, 'InvalidImage');
-		await Run(Config.FFmpeg, ['-hide_banner', '-loglevel', 'error', '-nostdin', ...Whitelist, '-i', Input, '-frames:v', '1', '-map_metadata', '-1',
-			'-vf', `scale='min(${Width},iw)':'min(${Height},ih)':force_original_aspect_ratio=decrease`, '-pix_fmt', 'rgba', '-c:v', 'png', '-threads', '1', '-n', join(Config.MediaDir, Name)], 'InvalidImage');
-		return Name;
-	} finally { await rm(Input, { force: true }); }
+	return ConvertImage(Config, Bytes, `brand-${Slot}-${randomUUID()}.png`,
+		`scale='min(${Width},iw)':'min(${Height},ih)':force_original_aspect_ratio=decrease`, ['-pix_fmt', 'rgba', '-c:v', 'png']);
 }
 
 export async function SaveMessageImage(Config, Input) {
@@ -205,7 +197,7 @@ export function WarmDownloads(Pool, Config) {
 		do {
 			WarmAgain = false;
 			const Rows = (await Pool.query('SELECT v.id, v.file_name, v.duration, v.download_name, u.username FROM videos v JOIN users u ON u.id = v.author_id WHERE v.story_expires_at IS NULL ORDER BY v.view_count DESC, v.id DESC')).rows;
-			for (const Row of Rows) if (!(await Ready(Config, Row))) await DownloadCopy(Pool, Config, Row, true).catch(() => {});
+			for (const Row of Rows) await DownloadCopy(Pool, Config, Row, true).catch(() => {});
 		} while (WarmAgain);
 	})().finally(() => { Warming = null; });
 	return Warming;

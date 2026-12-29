@@ -4,15 +4,16 @@ import { Transaction } from '../db.mjs';
 import { HttpError, Id, Json, ReadBody, ReadRaw, RequireMethod } from '../http.mjs';
 import { RequireCsrf, RecordEvent, ClientInfo } from '../auth.mjs';
 import { SaveAvatar, AvatarExists, RemoveMedia } from '../media.mjs';
-import { ActiveRestriction, RestrictionText, RemovedSql, ModerationNotices, UnreadModerationNotices, MarkModerationNoticesRead, ReadBanTicket, ActiveBan, BanText, Appeal } from '../moderation.mjs';
+import { ActiveRestriction, RestrictionText, RemovedSql, ModerationNotices, UnreadModerationNotices, MarkModerationNoticesRead, ReadBanTicket, ActiveBan, DecisionText, Appeal } from '../moderation.mjs';
 import { AcceptRequest } from './im.mjs';
-import { AssertVideoVisible, VideoVisibleSql, SetPrivateAccount, DecideFollowRequest, FollowRequests } from '../privacy.mjs';
+import { AssertVideoVisible, VideoVisibleSql, SetPrivateAccount, DecideFollowRequest, FollowRequests, SetFollow } from '../privacy.mjs';
 import { PublicBadges } from '../badges.mjs';
 import { Categories } from '../categories.mjs';
 import { Misc } from '../settings.mjs';
-import { FindUser, StoryStatus, UserShape, UserStats, Videos, SetRelation, TagId, TagName, TagSql, MentionedUsers, CommentExtra, Relation, AddComment, FollowList, AvatarUrl, Activity, UnreadActivity, MarkActivityRead, RelationSql, RecordProfileView, RecordShare, RecordView, SetBlock, BlockList, BlockedBetween, DmAudiences, DmSettings, SetDmSetting } from '../store.mjs';
+import { FindUser, StoryStatus, UserShape, UserStats, Videos, SetRelation, TagId, TagName, TagSql, MentionedUsers, CommentExtra, Relation, AddComment, FollowList, AvatarUrl, Activity, UnreadActivity, MarkActivityRead, RelationSql, RecordProfileView, RecordShare, RecordView, SetBlock, BlockList, BlockedBetween, StatsPair, DmAudiences, DmSettings, SetDmSetting } from '../store.mjs';
 
 const ViewSecret = randomBytes(32);
+const UserColumns = Viewer => `u.id, u.username, u.display_name, u.bio, u.avatar_name, u.verified, u.pride_flag, u.user_badges, u.private_account, ${RelationSql(Viewer, 'u.id')} AS relation`;
 const Watcher = (Request, User) => User ? `u:${User.id}` : `ip:${createHmac('sha256', ViewSecret).update(Request.socket.remoteAddress ?? '').digest('hex')}`;
 
 const FollowStatus = Value => ({ 1: 1, 2: 2, 3: 4 })[Value] ?? 0;
@@ -200,18 +201,18 @@ export async function Compatibility(Context) {
 		const Name = Params.get('challengeName') ? String(Params.get('challengeName')).replace(/^#/, '').toLowerCase() : await TagName(Pool, String(Params.get('challengeId') ?? ''));
 		if (!Misc.hashtags || !Name || !/^[\p{L}\p{N}_]{1,100}$/u.test(Name)) { Json(Response, { statusCode: 10205, status_code: 10205, statusMsg: 'HashtagNotFound' }); return true; }
 		const Stats = (await Pool.query(`SELECT count(*)::int AS videos, coalesce(sum(v.view_count), 0)::bigint AS views FROM videos v JOIN users u ON u.id = v.author_id
-			WHERE ${TagSql('v.description').replace('?', '$2')} AND ${VideoVisibleSql('$1::bigint')} AND NOT ${BlockedBetween('$1', 'v.author_id')}`, [User?.id ?? null, Name])).rows[0];
+			WHERE ${TagSql('v.description').replace('?', '$2')} AND ${VideoVisibleSql('$1::bigint')}`, [User?.id ?? null, Name])).rows[0];
 		const Counts = { videoCount: Stats.videos, viewCount: Number(Stats.views) };
 		Json(Response, { statusCode: 0, status_code: 0, challengeInfo: {
 			challenge: { id: TagId(Name), title: Name, desc: '', profileThumb: '', profileMedium: '', profileLarger: '', coverThumb: '', coverMedium: '', coverLarger: '', isCommerce: false },
-			stats: Counts, statsV2: { videoCount: String(Counts.videoCount), viewCount: String(Counts.viewCount) },
+			...StatsPair(Counts),
 		}, shareMeta: { title: `#${Name}`, desc: '' } }); return true;
 	}
 	if (Path === '/tiktok/v1/upvote/publish' || Path === '/tiktok/v1/upvote/delete') {
 		RequireMethod(Request, ['POST']); RequireCsrf(Request, User);
 		const Body = { ...Object.fromEntries(Params), ...await ReadBody(Request) };
 		if (!Misc.reposts && Path.endsWith('/publish')) throw new HttpError(403, 'RepostsDisabled');
-		await SetRelation(Pool, 'reposts', ['user_id', 'video_id'], [User.id, Id(Body.item_id)], Path.endsWith('/publish'));
+		await SetRelation(Pool, 'reposts', [User.id, Id(Body.item_id)], Path.endsWith('/publish'));
 		Json(Response, { status_code: 0, status_msg: '' }); return true;
 	}
 	if (Path === '/api/user/detail/') {
@@ -228,7 +229,7 @@ export async function Compatibility(Context) {
 		const List = Scene && Target ? await FollowList(Pool, User?.id, Target, Scene, Start, PageSize(Params.get('count'), 30)) : { users: [], total: 0 };
 		const UserList = await Promise.all(List.users.map(async Row => {
 			const Stats = await UserStats(Pool, Row.id);
-			return { user: UserShape(Row, Config.Origin), stats: Stats, statsV2: Object.fromEntries(Object.entries(Stats).map(([Key, Value]) => [Key, String(Value)])) };
+			return { user: UserShape(Row, Config.Origin), ...StatsPair(Stats) };
 		}));
 		Json(Response, { statusCode: 0, status_code: 0, userList: UserList, total: List.total, minCursor: Start + UserList.length, maxCursor: 0, hasMore: Start + UserList.length < List.total }); return true;
 	}
@@ -266,9 +267,8 @@ export async function Compatibility(Context) {
 		RequireMethod(Request, ['GET']);
 		const Configs = {};
 		if (User) {
-			Configs.main = { page_tag: 'main', contents: [{ section_tag: 'interactions', section_header: 'Interactions', items: [{ item_type: 0, item_tag: 'comment_entrance', item_info: { item_title: 'Comments', restriction_key: 'comment', setting_key: 'comment' } },
+			Configs.main = { page_tag: 'main', contents: [{ section_tag: 'discoverability', section_header: 'Discoverability', items: [{ item_type: 1, item_tag: 'kittok_private_account', item_info: { item_title: 'Private account', item_subtitle: 'Only followers you approve can view your posts.', restriction_key: 'private_account', setting_key: 'private_account', checked_value: 1, unchecked_value: 0 } }] }, { section_tag: 'interactions', section_header: 'Interactions', items: [{ item_type: 0, item_tag: 'comment_entrance', item_info: { item_title: 'Comments', restriction_key: 'comment', setting_key: 'comment' } },
 				{ item_type: 1, item_tag: 'kittok_download', item_info: { item_title: 'Downloads', item_subtitle: 'Allow others to download your videos. You can always download your own.', restriction_key: 'download', setting_key: 'download', checked_value: 1, unchecked_value: 0 } }] }] };
-			Configs.main.contents.unshift({ section_tag: 'discoverability', section_header: 'Discoverability', items: [{ item_type: 1, item_tag: 'kittok_private_account', item_info: { item_title: 'Private account', item_subtitle: 'Only followers you approve can view your posts.', restriction_key: 'private_account', setting_key: 'private_account', checked_value: 1, unchecked_value: 0 } }] });
 			Configs.comment_permission = { page_tag: 'comment_permission', page_title: 'Comments', contents: [{ section_tag: 'comment_options', items: [{ item_type: 2, item_tag: 'comment_permission_item', item_info: { item_title: 'Who can comment on your posts', restriction_key: 'comment', setting_key: 'comment', options: [[0,'Everyone'],[3,'Followers'],[1,'Friends'],[2,'No one']].map(([Value,Title]) => ({option_value:Value,option_title:Title,option_tag:'options_comment_' + Value})) } }] }] };
 		}
 		if (User && Config.Features?.messages !== false) {
@@ -320,7 +320,7 @@ export async function Compatibility(Context) {
 		const AppealUrl = new URL('/appeal', Config.Origin);
 		AppealUrl.search = new URLSearchParams({ object_id: Owner, appeal_type: '2018', punish_key: Ban.id }).toString();
 		Json(Response, { status_code: 0, appeal_type: 2018, pop_title: 'Your account was permanently banned',
-			pop_content: `${BanText(Ban)} ${Pending ? 'Your appeal is being reviewed.' : Upheld ? 'We reviewed your appeal and upheld this decision.' : 'If you think we made a mistake, you can appeal.'}`,
+			pop_content: `${DecisionText(Ban)} ${Pending ? 'Your appeal is being reviewed.' : Upheld ? 'We reviewed your appeal and upheld this decision.' : 'If you think we made a mistake, you can appeal.'}`,
 			button_list: [...(Pending || Upheld ? [] : [{ btn_type: 4, btn_content: 'Appeal', btn_url: AppealUrl.href, btn_style: 1 }]), { btn_type: 0, btn_content: 'OK', btn_style: 0 }] }); return true;
 	}
 	if (Path === '/aweme/v1/material/upload/') {
@@ -349,7 +349,7 @@ export async function Compatibility(Context) {
 		RequireMethod(Request, ['POST']); RequireCsrf(Request, User);
 		const Body = { ...Object.fromEntries(Params), ...await ReadBody(Request) };
 		const Restricted = await ActiveRestriction(Pool, User.id, 'message');
-		const Decision = Restricted && (await Pool.query('SELECT decision_id FROM moderation_restrictions WHERE id = $1', [Restricted.id])).rows[0].decision_id;
+		const Decision = Restricted?.decision_id;
 		if (!Decision) { Json(Response, { status_code: 1, status_msg: 'NothingToAppeal' }); return true; }
 		try { await Appeal(Pool, User, Decision, `Feedback on a blocked message: ${String(Body.content ?? '').slice(0, 900)}`); }
 		catch (Error) { if (Error.status !== 409) throw Error; }
@@ -418,14 +418,11 @@ export async function Compatibility(Context) {
 			Json(Response, { status_code: 0, statusCode: 0, status_msg: '', data: {} }); return true;
 		}
 		const Target = Id(Body.object_id || Body.target);
-		const Owner = (await Pool.query({ video: 'SELECT author_id AS id FROM videos WHERE id = $1', comment: 'SELECT author_id AS id FROM comments WHERE id = $1', user: 'SELECT id FROM users WHERE id = $1' }[Type], [Target])).rows[0]?.id;
+		const Row = (await Pool.query({ video: 'SELECT author_id AS id FROM videos WHERE id = $1', comment: 'SELECT author_id AS id, video_id FROM comments WHERE id = $1', user: 'SELECT id FROM users WHERE id = $1' }[Type], [Target])).rows[0];
+		const Owner = Row?.id;
 		if (!Owner) throw new HttpError(404, 'ReportTargetNotFound');
 		if (Owner === User.id) throw new HttpError(400, 'CannotReportYourself');
-		if (Type === 'video') await AssertVideoVisible(Pool, Target, User.id);
-		if (Type === 'comment') {
-			const Video = (await Pool.query('SELECT video_id FROM comments WHERE id = $1', [Target])).rows[0];
-			await AssertVideoVisible(Pool, Video.video_id, User.id);
-		}
+		if (Type !== 'user') await AssertVideoVisible(Pool, Row.video_id ?? Target, User.id);
 		await Pool.query(`INSERT INTO reports(reporter_id, target_type, target_id, owner_id, category, description) VALUES ($1, $2, $3, $4, $5, $6)
 			ON CONFLICT (reporter_id, target_type, target_id) WHERE status = 'open' DO NOTHING`, [User.id, Type, Target, Owner, Reason[1], String(Body.report_desc ?? '').trim().slice(0, 500)]);
 		Json(Response, { status_code: 0, statusCode: 0, status_msg: '', data: {} }); return true;
@@ -556,7 +553,7 @@ export async function Compatibility(Context) {
 	async function SearchUsers(Limit) {
 		if (Config.Features?.search === false) return [];
 		const Query = `%${(Params.get('keyword') ?? '').slice(0, 100).replace(/[\\%_]/g, '\\$&')}%`;
-		const Result = await Pool.query(`SELECT u.id, u.username, u.display_name, u.bio, u.avatar_name, u.verified, u.pride_flag, u.user_badges, u.private_account, ${RelationSql('$3::bigint', 'u.id')} AS relation FROM users u
+		const Result = await Pool.query(`SELECT ${UserColumns('$3::bigint')} FROM users u
 			WHERE (u.username ILIKE $1 ESCAPE '\\' OR u.display_name ILIKE $1 ESCAPE '\\') AND u.suspended_at IS NULL AND NOT EXISTS (SELECT 1 FROM blocks b WHERE b.blocker_id = u.id AND b.blocked_id = $3::bigint) ORDER BY u.username LIMIT $2`, [Query, Limit, User?.id ?? null]);
 		return Promise.all(Result.rows.map(async Row => {
 			const Stats = await UserStats(Pool, Row.id);
@@ -573,12 +570,11 @@ export async function Compatibility(Context) {
 		RequireMethod(Request, ['GET']);
 		Json(Response, { status_code: 0, user_list: await SearchUsers(20), cursor: 0, has_more: 0 }); return true;
 	}
-	const MentionColumns = `u.id, u.username, u.display_name, u.bio, u.avatar_name, u.verified, u.pride_flag, u.user_badges, u.private_account, ${RelationSql('$1::bigint', 'u.id')} AS relation`;
 	if (Path === '/api/at/default/list/') {
 		RequireMethod(Request, ['GET']);
 		const Count = Math.min(Math.max(Math.floor(Number(Params.get('count'))) || 25, 1), 50);
-		const Rows = User ? (await Pool.query(`SELECT ${MentionColumns} FROM follows f JOIN users u ON u.id = f.following_id WHERE f.follower_id = $1 AND u.suspended_at IS NULL
-			AND NOT EXISTS (SELECT 1 FROM blocks b WHERE (b.blocker_id = u.id AND b.blocked_id = $1) OR (b.blocker_id = $1 AND b.blocked_id = u.id))
+		const Rows = User ? (await Pool.query(`SELECT ${UserColumns('$1::bigint')} FROM follows f JOIN users u ON u.id = f.following_id WHERE f.follower_id = $1 AND u.suspended_at IS NULL
+			AND NOT ${BlockedBetween('$1', 'u.id')}
 			ORDER BY EXISTS (SELECT 1 FROM follows back WHERE back.follower_id = u.id AND back.following_id = $1) DESC, f.created_at DESC LIMIT $2`, [User.id, Count])).rows : [];
 		Json(Response, { status_code: 0, user_list: Rows.map(Row => ApiUser(Row, Config.Origin)), block_results: [], cursor: Rows.length, has_more: false }); return true;
 	}
@@ -591,8 +587,8 @@ export async function Compatibility(Context) {
 		const Keyword = (Params.get('keyword') ?? '').trim().replace(/^@/, '').slice(0, 100), Count = Math.min(Math.max(Math.floor(Number(Params.get('count'))) || 30, 1), 50);
 		let Shown = [];
 		try { Shown = JSON.parse(Params.get('uid_filter_list') || '[]').map(String).filter(Value => /^\d{1,19}$/.test(Value)).slice(0, 500); } catch {}
-		const Rows = Keyword && Config.Features?.search !== false ? (await Pool.query(`SELECT ${MentionColumns} FROM users u WHERE (u.username ILIKE $2 ESCAPE '\\' OR u.display_name ILIKE $2 ESCAPE '\\') AND u.suspended_at IS NULL
-			AND NOT (u.id::text = ANY($4::text[])) AND NOT EXISTS (SELECT 1 FROM blocks b WHERE (b.blocker_id = u.id AND b.blocked_id = $1::bigint) OR (b.blocker_id = $1::bigint AND b.blocked_id = u.id))
+		const Rows = Keyword && Config.Features?.search !== false ? (await Pool.query(`SELECT ${UserColumns('$1::bigint')} FROM users u WHERE (u.username ILIKE $2 ESCAPE '\\' OR u.display_name ILIKE $2 ESCAPE '\\') AND u.suspended_at IS NULL
+			AND NOT (u.id::text = ANY($4::text[])) AND NOT ${BlockedBetween('$1::bigint', 'u.id')}
 			ORDER BY u.username ILIKE $3 ESCAPE '\\' DESC, u.username LIMIT $5`, [User?.id ?? null, `%${Keyword.replace(/[\\%_]/g, '\\$&')}%`, `${Keyword.replace(/[\\%_]/g, '\\$&')}%`, Shown, Count + 1])).rows : [];
 		Json(Response, { statusCode: 0, status_code: 0, userList: Rows.slice(0, Count).map(Row => UserShape(Row, Config.Origin)), hasMore: Rows.length > Count ? 1 : 0 }); return true;
 	}
@@ -634,7 +630,7 @@ export async function Compatibility(Context) {
 	if (Path === '/api/comment/digg/') {
 		RequireMethod(Request, ['POST']); RequireCsrf(Request, User);
 		const Body = { ...Object.fromEntries(Params), ...await ReadBody(Request) };
-		await SetRelation(Pool, 'comment_likes', ['user_id', 'comment_id'], [User.id, Id(Body.cid)], String(Body.digg_type ?? '1') === '1');
+		await SetRelation(Pool, 'comment_likes', [User.id, Id(Body.cid)], String(Body.digg_type ?? '1') === '1');
 		Json(Response, { status_code: 0, statusCode: 0 }); return true;
 	}
 	if (Path === '/api/comment/publish/') {
@@ -645,9 +641,8 @@ export async function Compatibility(Context) {
 		const VideoId = Id(Body.aweme_id);
 		const Restricted = await ActiveRestriction(Pool, User.id, 'comment');
 		if (Restricted) { Json(Response, { status_code: 22, statusCode: 22, status_msg: RestrictionText(Restricted) }); return true; }
-		const Added = await AddComment(Pool, VideoId, User.id, Body.text, Body.reply_id && Body.reply_id !== '0' ? Id(Body.reply_id) : null);
-		const VideoAuthor = (await Pool.query('SELECT author_id FROM videos WHERE id = $1', [VideoId])).rows[0]?.author_id;
-		Json(Response, { status_code: 0, status_msg: '', comment: CommentShape({ ...User, ...Added, video_id: VideoId, author_id: User.id, video_author: VideoAuthor, relation: 0 }, Config.Origin, await MentionedUsers(Pool, [Added.body])) }); return true;
+		const { video_author, ...Added } = await AddComment(Pool, VideoId, User.id, Body.text, Body.reply_id && Body.reply_id !== '0' ? Id(Body.reply_id) : null);
+		Json(Response, { status_code: 0, status_msg: '', comment: CommentShape({ ...User, ...Added, video_id: VideoId, author_id: User.id, video_author, relation: 0 }, Config.Origin, await MentionedUsers(Pool, [Added.body])) }); return true;
 	}
 	if (Path === '/api/commit/item/digg/' || Path === '/api/item/collect/') {
 		RequireMethod(Request, ['POST']); RequireCsrf(Request, User);
@@ -655,7 +650,7 @@ export async function Compatibility(Context) {
 		const Collect = Path === '/api/item/collect/';
 		const Target = Id(Body.itemId || Body.item_id || Body.aweme_id);
 		const Enabled = String(Body.type ?? Body.action ?? '1') === '1';
-		await SetRelation(Pool, Collect ? 'favorites' : 'likes', ['user_id', 'video_id'], [User.id, Target], Enabled);
+		await SetRelation(Pool, Collect ? 'favorites' : 'likes', [User.id, Target], Enabled);
 		if (!Collect) { Json(Response, { status_code: 0, statusCode: 0, is_digg: Enabled ? 0 : 1 }); return true; }
 		const Count = await Pool.query('SELECT count(*)::int AS count FROM favorites WHERE video_id = $1', [Target]);
 		Json(Response, { status_code: 0, statusCode: 0, collected: Enabled, collectCount: Count.rows[0].count }); return true;
@@ -667,7 +662,7 @@ export async function Compatibility(Context) {
 	if (Path === '/api/user/following/request/list/') {
 		RequireMethod(Request, ['GET']); if (!User) throw new HttpError(401, 'NotLoggedIn');
 		const Before = Number(Params.get('max_time')) || null, Limit = PageSize(Params.get('count'), 20);
-		const Rows = (await Pool.query(`SELECT u.id, u.username, u.display_name, u.bio, u.avatar_name, u.verified, u.pride_flag, u.user_badges, ${RelationSql('$1::bigint', 'u.id')} AS relation,
+		const Rows = (await Pool.query(`SELECT ${UserColumns('$1::bigint')},
 			extract(epoch FROM r.created_at)::float8 AS epoch, count(*) OVER ()::int AS total
 			FROM follow_requests r JOIN users u ON u.id = r.follower_id
 			WHERE r.following_id = $1 AND u.suspended_at IS NULL AND NOT ${BlockedBetween('$1', 'u.id')} AND ($2::float8 IS NULL OR r.created_at < to_timestamp($2))
@@ -692,7 +687,7 @@ export async function Compatibility(Context) {
 			const Restricted = await ActiveRestriction(Pool, User.id, 'follow');
 			if (Restricted) { Json(Response, { status_code: 2096, statusCode: 2096, status_msg: RestrictionText(Restricted), follow_status: FollowStatus(await Relation(Pool, User.id, Target)) }); return true; }
 		}
-		await SetRelation(Pool, 'follows', ['follower_id', 'following_id'], [User.id, Target], Following);
+		await SetFollow(Pool, User.id, Target, Following);
 		Json(Response, { status_code: 0, statusCode: 0, follow_status: FollowStatus(await Relation(Pool, User.id, Target)) }); return true;
 	}
 	if (Path === '/api/user/block/') {

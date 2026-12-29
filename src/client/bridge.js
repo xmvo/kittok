@@ -114,6 +114,7 @@
 		};
 	}
 	const NativeFetch = window.fetch.bind(window);
+	const Beacon = (Path, Body) => NativeFetch(Path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(Body), keepalive: true }).catch(() => {});
 	const NativeOpen = XMLHttpRequest.prototype.open;
 	function LocalUrl(Value) {
 		const Url = new URL(Value, location.origin);
@@ -187,13 +188,13 @@
 		const Id = Event.target instanceof HTMLVideoElement ? Event.target.closest('[id^="xgwrapper-"]')?.id.match(/-(\d+)$/)?.[1] : null;
 		if (!Id || Viewed.has(Id)) return;
 		Viewed.add(Id);
-		NativeFetch('/_kittok/view', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: Id }), keepalive: true }).catch(() => {});
+		Beacon('/_kittok/view', { id: Id });
 	}, true);
 	const ReportShare = (Value, Channel) => {
 		let Text = String(Value ?? '');
 		try { Text = decodeURIComponent(Text); } catch {}
 		const Id = Text.match(/\/video\/(\d{6,19})/)?.[1];
-		if (Id) NativeFetch('/_kittok/share', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: Id, channel: Channel }), keepalive: true }).catch(() => {});
+		if (Id) Beacon('/_kittok/share', { id: Id, channel: Channel });
 	};
 	const Clipboard = window.navigator?.clipboard;
 	if (Clipboard?.writeText) {
@@ -207,9 +208,6 @@
 		return NativeWindowOpen.call(this, Url, ...Rest);
 	};
 	window.addEventListener('securitypolicyviolation', Event => {
-		NativeFetch('/_debug/blocked', {
-			method: 'POST', headers: { 'content-type': 'application/json' },
-			body: JSON.stringify({ directive: Event.effectiveDirective, blocked: Event.blockedURI }),
-		}).catch(() => {});
+		Beacon('/_debug/blocked', { directive: Event.effectiveDirective, blocked: Event.blockedURI });
 	});
 })();

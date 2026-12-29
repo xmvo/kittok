@@ -334,12 +334,7 @@
 				const Grid = El('div', { className: 'KittokNamesPlateGrid' }, Collection.items.map(Chosen => { const Button = Tile(Chosen); Items.push([Button, `${Chosen.name} ${Chosen.label} ${Collection.name}`.toLowerCase()]); return Button; }));
 				List.append(El('section', {}, El('h2', { className: 'KittokNamesHeading', textContent: Collection.name }), Grid));
 			}
-			Search.addEventListener('input', () => {
-				const Query = Search.value.trim().toLowerCase();
-				for (const [Button, Text] of Items) Button.hidden = Boolean(Query) && !Text.includes(Query);
-				for (const Section of List.querySelectorAll('section')) Section.hidden = Boolean(Query) && ![...Section.querySelectorAll('button')].some(Button => !Button.hidden && Button.dataset.id);
-				Status.textContent = Query && !Items.some(([Button]) => !Button.hidden) ? 'NoResults' : '';
-			});
+			Filter(Search, List, Status, Items);
 			Show(Current); Status.textContent = ''; Search.disabled = false; Apply.disabled = false;
 		} catch { Status.textContent = 'CouldntLoad'; }
 		Apply.addEventListener('click', async () => {
@@ -348,5 +343,14 @@
 		});
 	}
 
-	window.KittokNames = { Name, Clear, Plate, EditStyle, EditPlate, Fonts, Effects };
+	function Filter(Search, List, Status, Items) {
+		Search.addEventListener('input', () => {
+			const Query = Search.value.trim().toLowerCase();
+			for (const [Button, Text] of Items) Button.hidden = Boolean(Query) && !Text.includes(Query);
+			for (const Section of List.querySelectorAll('section')) Section.hidden = Boolean(Query) && ![...Section.querySelectorAll('button')].some(Button => !Button.hidden && Button.dataset.id);
+			Status.textContent = Query && !Items.some(([Button]) => !Button.hidden) ? 'NoResults' : '';
+		});
+	}
+
+	window.KittokNames = { Name, Plate, EditStyle, EditPlate, El, Filter };
 })();

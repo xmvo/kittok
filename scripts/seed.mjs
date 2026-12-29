@@ -1,4 +1,4 @@
-import { mkdir, access, writeFile } from 'node:fs/promises';
+import { mkdir, access } from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { Root } from '../src/client/archive.mjs';
@@ -22,14 +22,7 @@ if (!await Exists(Video)) {
 		'-c:a', 'aac', '-shortest', '-movflags', '+faststart', '-n', Video], { stdio: 'inherit' });
 	if (Run.error || Run.status !== 0) throw new Error('DemoVideoNeedsFFmpegWithLibx264');
 }
-const Images = {
-	'avatar.svg': '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200"><rect width="200" height="200" rx="100" fill="#20d5ec"/><text x="100" y="126" font-size="70" font-family="sans-serif" text-anchor="middle" fill="#111">LC</text></svg>',
-	'cover.svg': '<svg xmlns="http://www.w3.org/2000/svg" width="720" height="1280"><rect width="720" height="1280" fill="#121421"/><circle cx="360" cy="510" r="160" fill="#25f4ee"/><text x="360" y="800" font-size="48" font-family="sans-serif" text-anchor="middle" fill="white">Our first local video</text></svg>',
-};
-for (const [Name, Body] of Object.entries(Images)) {
-	if (!await Exists(join(Media, Name))) await writeFile(join(Media, Name), Body);
-}
-console.log('Local demo video, cover, and avatar ready.');
+console.log('Local demo video ready.');
 
 const Pool = Database(Config.DatabaseUrl);
 try {

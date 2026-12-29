@@ -1,19 +1,18 @@
 const Varint = 0, Fixed64 = 1, Delimited = 2, Fixed32 = 5;
-const Scalars = { int32: Varint, uint32: Varint, sint32: Varint, int64: Varint, uint64: Varint, sint64: Varint, bool: Varint, enum: Varint, double: Fixed64, fixed64: Fixed64, sfixed64: Fixed64, float: Fixed32, fixed32: Fixed32, sfixed32: Fixed32, string: Delimited, bytes: Delimited };
+const Scalars = { int32: Varint, uint32: Varint, int64: Varint, uint64: Varint, bool: Varint, float: Fixed32, string: Delimited, bytes: Delimited };
 const Mask64 = (1n << 64n) - 1n;
 
 class Writer {
-	constructor() { this.Parts = []; this.Size = 0; }
-	Push(Part) { this.Parts.push(Part); this.Size += Part.length; }
+	constructor() { this.Parts = []; }
 	Varint(Value) {
 		let Big = BigInt.asUintN(64, BigInt(Value));
 		const Bytes = [];
 		while (Big > 0x7fn) { Bytes.push(Number(Big & 0x7fn) | 0x80); Big >>= 7n; }
 		Bytes.push(Number(Big));
-		this.Push(Uint8Array.from(Bytes));
+		this.Parts.push(Uint8Array.from(Bytes));
 	}
 	Tag(Id, Wire) { this.Varint((Id << 3) | Wire); }
-	Finish() { return Buffer.concat(this.Parts, this.Size); }
+	Finish() { return Buffer.concat(this.Parts); }
 }
 
 class Reader {
@@ -46,14 +45,10 @@ class Reader {
 
 function WriteScalar(Out, Type, Value) {
 	switch (Type) {
-		case 'string': { const Bytes = Buffer.from(String(Value), 'utf8'); Out.Varint(Bytes.length); Out.Push(Bytes); return; }
-		case 'bytes': { const Bytes = typeof Value === 'string' ? Buffer.from(Value, 'base64') : Buffer.from(Value); Out.Varint(Bytes.length); Out.Push(Bytes); return; }
+		case 'string': { const Bytes = Buffer.from(String(Value), 'utf8'); Out.Varint(Bytes.length); Out.Parts.push(Bytes); return; }
+		case 'bytes': { const Bytes = typeof Value === 'string' ? Buffer.from(Value, 'base64') : Buffer.from(Value); Out.Varint(Bytes.length); Out.Parts.push(Bytes); return; }
 		case 'bool': Out.Varint(Value ? 1 : 0); return;
-		case 'sint32': case 'sint64': { const Big = BigInt(Value); Out.Varint(Big >= 0n ? Big << 1n : ((-Big) << 1n) - 1n); return; }
-		case 'double': { const Bytes = Buffer.alloc(8); Bytes.writeDoubleLE(Number(Value)); Out.Push(Bytes); return; }
-		case 'float': { const Bytes = Buffer.alloc(4); Bytes.writeFloatLE(Number(Value)); Out.Push(Bytes); return; }
-		case 'fixed64': case 'sfixed64': { const Bytes = Buffer.alloc(8); Bytes.writeBigUInt64LE(BigInt.asUintN(64, BigInt(Value))); Out.Push(Bytes); return; }
-		case 'fixed32': case 'sfixed32': { const Bytes = Buffer.alloc(4); Bytes.writeUInt32LE(Number(Value) >>> 0); Out.Push(Bytes); return; }
+		case 'float': { const Bytes = Buffer.alloc(4); Bytes.writeFloatLE(Number(Value)); Out.Parts.push(Bytes); return; }
 		default: Out.Varint(typeof Value === 'number' ? Math.trunc(Value) : Value);
 	}
 }
@@ -63,18 +58,11 @@ function ReadScalar(In, Type) {
 		case 'string': return Buffer.from(In.Take(Number(In.Varint()))).toString('utf8');
 		case 'bytes': return Buffer.from(In.Take(Number(In.Varint())));
 		case 'bool': return In.Varint() !== 0n;
-		case 'int32': case 'enum': return Number(BigInt.asIntN(32, In.Varint()));
+		case 'int32': return Number(BigInt.asIntN(32, In.Varint()));
 		case 'uint32': return Number(BigInt.asUintN(32, In.Varint()));
-		case 'sint32': { const Value = In.Varint(); return Number((Value >> 1n) ^ -(Value & 1n)); }
 		case 'int64': return BigInt.asIntN(64, In.Varint()).toString();
 		case 'uint64': return In.Varint().toString();
-		case 'sint64': { const Value = In.Varint(); return ((Value >> 1n) ^ -(Value & 1n)).toString(); }
-		case 'double': return Buffer.from(In.Take(8)).readDoubleLE();
 		case 'float': return Buffer.from(In.Take(4)).readFloatLE();
-		case 'fixed64': return Buffer.from(In.Take(8)).readBigUInt64LE().toString();
-		case 'sfixed64': return Buffer.from(In.Take(8)).readBigInt64LE().toString();
-		case 'fixed32': return Buffer.from(In.Take(4)).readUInt32LE();
-		case 'sfixed32': return Buffer.from(In.Take(4)).readInt32LE();
 	}
 	throw new Error('ProtobufUnknownType');
 }
@@ -86,7 +74,7 @@ export function Codec(Schema) {
 	function WriteValue(Out, Id, Type, Value) {
 		if (Type in Scalars) { Out.Tag(Id, Scalars[Type]); WriteScalar(Out, Type, Value); return; }
 		const Bytes = EncodeMessage(Type, Value);
-		Out.Tag(Id, Delimited); Out.Varint(Bytes.length); Out.Push(Bytes);
+		Out.Tag(Id, Delimited); Out.Varint(Bytes.length); Out.Parts.push(Bytes);
 	}
 
 	function EncodeMessage(Name, Value) {
@@ -101,7 +89,7 @@ export function Codec(Schema) {
 					Pair.Tag(1, Scalars[KeyType]); WriteScalar(Pair, KeyType, Key);
 					WriteValue(Pair, 2, Type, Entry);
 					const Bytes = Pair.Finish();
-					Out.Tag(Id, Delimited); Out.Varint(Bytes.length); Out.Push(Bytes);
+					Out.Tag(Id, Delimited); Out.Varint(Bytes.length); Out.Parts.push(Bytes);
 				}
 				continue;
 			}
@@ -147,5 +135,5 @@ export function Codec(Schema) {
 		return Result;
 	}
 
-	return { Encode: EncodeMessage, Decode: (Name, Bytes) => DecodeMessage(Name, Bytes instanceof Uint8Array ? Bytes : new Uint8Array(Bytes)) };
+	return { Encode: EncodeMessage, Decode: DecodeMessage };
 }

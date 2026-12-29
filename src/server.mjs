@@ -85,7 +85,7 @@ const Server = createServer(async (Request, Response) => {
 			Response.writeHead(200, { 'content-type': Mime[Ext] ?? 'application/octet-stream', 'cache-control': 'no-cache', 'cross-origin-embedder-policy': 'require-corp', 'cross-origin-resource-policy': 'same-origin' });
 			return Response.end(Request.method === 'HEAD' ? undefined : Body);
 		}
-		if (Path === '/_local/bridge.js' || Path === '/_kittok/bridge.js') {
+		if (Path === '/_kittok/bridge.js') {
 			RequireMethod(Request, ['GET']); Response.setHeader('content-type', Mime['.js']);
 			Response.setHeader('cache-control', 'no-store');
 			return Response.end(await readFile(join(Root, 'src/client/bridge.js')));
@@ -176,29 +176,25 @@ const Server = createServer(async (Request, Response) => {
 		const Page = /^\/(login|signup)(\/|$)/.test(Path) ? await CaptureLoginPage() : Raw;
 		Response.end(Request.method === 'HEAD' ? undefined : Shell(Page, Config.Origin, { Config, User }));
 	} catch (Error) {
-		if (Error.status) {
-			if (Request.url?.startsWith('/account/') && Request.method === 'POST') {
-				Response.writeHead(303, { location: (Request.url.startsWith('/account/register') ? '/account?register=1&error=' : '/account?error=') + encodeURIComponent(Error.message) }); return Response.end();
-			}
-			if (!Response.headersSent) Json(Response, { error: Error.message, statusCode: Error.status, status_code: Error.status }, Error.status);
-			else Response.end();
-		} else {
-			console.error('RequestFailed', Error.code ?? Error.name);
-			if (!Response.headersSent) Json(Response, { error: 'RequestFailed' }, 500);
-			else Response.end();
+		if (Error.status && Request.url?.startsWith('/account/') && Request.method === 'POST') {
+			Response.writeHead(303, { location: (Request.url.startsWith('/account/register') ? '/account?register=1&error=' : '/account?error=') + encodeURIComponent(Error.message) }); return Response.end();
 		}
+		if (!Error.status) console.error('RequestFailed', Error.code ?? Error.name);
+		if (Response.headersSent) Response.end();
+		else Json(Response, Error.status ? { error: Error.message, statusCode: Error.status, status_code: Error.status } : { error: 'RequestFailed' }, Error.status ?? 500);
 	}
 });
 async function LiveSessions(Hashes) {
 	const Result = await Pool.query('SELECT s.token_hash FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ANY($1) AND s.expires_at > now() AND u.suspended_at IS NULL', [Hashes]);
 	return new Set(Result.rows.map(Row => Row.token_hash));
 }
+const LocalHosts = Config.IsLocal ? [`localhost:${Config.Port}`, `127.0.0.1:${Config.Port}`] : [];
+const SocketHosts = [new URL(Config.Origin).host, ...LocalHosts], SocketOrigins = [Config.Origin, ...LocalHosts.map(Host => `http://${Host}`)];
 const SocketSweep = setInterval(() => Sweep(Hashes => Config.Features?.messages === false ? new Set() : LiveSessions(Hashes)).catch(() => console.error('SocketSweepFailed')), 10000).unref();
 Server.on('upgrade', async (Request, Socket) => {
+	Socket.on('error', () => Socket.destroy());
 	try {
-		const Local = Config.IsLocal ? [`localhost:${Config.Port}`, `127.0.0.1:${Config.Port}`] : [];
-		const Origins = [Config.Origin, ...Local.map(Host => `http://${Host}`)];
-		if (![new URL(Config.Origin).host, ...Local].includes(Request.headers.host) || !Origins.includes(Request.headers.origin) || new URL(Request.url, Config.Origin).pathname !== '/ws/v2') {
+		if (!SocketHosts.includes(Request.headers.host) || !SocketOrigins.includes(Request.headers.origin) || new URL(Request.url, Config.Origin).pathname !== '/ws/v2') {
 			Socket.end('HTTP/1.1 403 Forbidden\r\nconnection: close\r\n\r\n'); return;
 		}
 		const User = Config.Features?.messages === false ? null : await Viewer(Pool, Request);

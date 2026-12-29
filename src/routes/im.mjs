@@ -20,7 +20,7 @@ const Cmd = { SendMessage: 100, MessagesByUser: 200, MessagesByUserInitV2: 203, 
 	MarkStrangerConversationRead: 1006, MarkAllStrangerConversationsRead: 1007, StrangerUnreadCount: 1008, MediaUploadConfig: 2059,
 	AddParticipants: 650, RemoveParticipants: 651, LeaveConversation: 652, CoreInfo: 901, SetCoreInfo: 902 };
 const Status = { Ok: 0, InvalidRequest: 4, InvalidCommand: 5, UserForbidden: 11, ResourceExhausted: 429, ConversationNotExist: 1001 };
-const SendStatus = { Succeeded: 0, NotInConversation: 1, NotAllowed: 2, CheckFailed: 3, Blocked: 5 };
+const SendStatus = { Succeeded: 0, NotAllowed: 2, CheckFailed: 3, Blocked: 5 };
 const BodyField = Object.fromEntries(Object.entries(Schema.ResponseBody).map(([Field, [Id]]) => [Id, Field]));
 const RequestField = Object.fromEntries(Object.entries(Schema.RequestBody).map(([Field, [Id]]) => [Id, Field]));
 const FieldOf = Command => Command > 1000 && Command <= 1008 ? Command - 1 : Command;
@@ -170,7 +170,7 @@ async function CreateDirect(Pool, Viewer, Participants) {
 	if (Others.length !== 1) throw new ImError(Status.InvalidRequest, 'OneToOneOnly');
 	const Other = Others[0];
 	if (!(await Pool.query('SELECT 1 FROM users WHERE id = $1 AND suspended_at IS NULL', [Other])).rowCount) throw new ImError(Status.InvalidRequest, 'UserNotFound');
-	if ((await Pool.query(`SELECT ${BlockedBetween('$1::bigint', '$2::bigint')} AS blocked`, [Viewer, Other])).rows[0].blocked) throw new ImError(Status.UserForbidden, 'BlockedRelationship');
+	if (await IsBlocked(Pool, Viewer, Other)) throw new ImError(Status.UserForbidden, 'BlockedRelationship');
 	const Delivery = await Audience(Pool, Viewer, Other);
 	if (Delivery === 3) throw new ImError(Status.UserForbidden, 'MessagesNotAllowed');
 	const Key = ConversationKey(Viewer, Other);
@@ -184,10 +184,12 @@ async function CreateDirect(Pool, Viewer, Participants) {
 }
 
 const GroupLimit = 32;
+const FriendSql = `u.id <> $1 AND u.suspended_at IS NULL AND u.dm_friends <> 3
+	AND EXISTS (SELECT 1 FROM follows WHERE follower_id = $1 AND following_id = u.id) AND EXISTS (SELECT 1 FROM follows WHERE follower_id = u.id AND following_id = $1)
+	AND NOT ${BlockedBetween('$1::bigint', 'u.id')}`;
+const IsBlocked = async (Pool, A, B) => (await Pool.query(`SELECT ${BlockedBetween('$1::bigint', '$2::bigint')} AS blocked`, [A, B])).rows[0].blocked;
 async function Friends(Pool, Viewer, Ids) {
-	const Result = await Pool.query(`SELECT u.id::text FROM users u WHERE u.id = ANY($2::bigint[]) AND u.id <> $1 AND u.suspended_at IS NULL AND u.dm_friends <> 3
-		AND EXISTS (SELECT 1 FROM follows WHERE follower_id = $1 AND following_id = u.id) AND EXISTS (SELECT 1 FROM follows WHERE follower_id = u.id AND following_id = $1)
-		AND NOT ${BlockedBetween('$1::bigint', 'u.id')}`, [Viewer, Ids]);
+	const Result = await Pool.query(`SELECT u.id::text FROM users u WHERE u.id = ANY($2::bigint[]) AND ${FriendSql}`, [Viewer, Ids]);
 	return Result.rows.map(Row => Row.id);
 }
 
@@ -230,7 +232,7 @@ async function Announce(Pool, Room, Row, Recipients, Changes = {}) {
 	}
 }
 
-export async function CreateGroup(Pool, Viewer, Participants, Name = '') {
+async function CreateGroup(Pool, Viewer, Participants, Name = '') {
 	if (!Misc.groupChats) throw new ImError(Status.InvalidRequest, 'GroupChatsOff');
 	const Others = Ids(Participants).filter(Id => Id !== Viewer);
 	if (Others.length < 2 || Others.length >= GroupLimit) throw new ImError(Status.InvalidRequest, 'GroupNeeds2To31People');
@@ -253,7 +255,7 @@ async function GroupOf(Pool, Viewer, Body) {
 	return Room;
 }
 
-export async function AddMembers(Pool, Viewer, Body, Wanted) {
+async function AddMembers(Pool, Viewer, Body, Wanted) {
 	const Room = await GroupOf(Pool, Viewer, Body);
 	const Fresh = Ids(Wanted).filter(Id => !Room.members.some(Member => Member.user_id === Id));
 	const Allowed = (await Friends(Pool, Viewer, Fresh)).slice(0, Math.max(GroupLimit - Room.members.length, 0));
@@ -270,7 +272,7 @@ export async function AddMembers(Pool, Viewer, Body, Wanted) {
 	return { Added: Allowed, Failed: Fresh.filter(Id => !Allowed.includes(Id)) };
 }
 
-export async function RemoveMembers(Pool, Viewer, Body, Wanted) {
+async function RemoveMembers(Pool, Viewer, Body, Wanted) {
 	const Room = await GroupOf(Pool, Viewer, Body);
 	if (OwnerOf(Room) !== Viewer) throw new ImError(Status.UserForbidden, 'OnlyTheOwnerCanRemove');
 	const Leaving = Ids(Wanted).filter(Id => Id !== Viewer && Room.members.some(Member => Member.user_id === Id));
@@ -285,7 +287,7 @@ export async function RemoveMembers(Pool, Viewer, Body, Wanted) {
 	return Leaving;
 }
 
-export async function LeaveGroup(Pool, Viewer, Body) {
+async function LeaveGroup(Pool, Viewer, Body) {
 	const Room = await GroupOf(Pool, Viewer, Body);
 	const Rest = Room.members.map(Member => Member.user_id).filter(Id => Id !== Viewer);
 	const Left = await Transaction(Pool, async Client => {
@@ -299,7 +301,7 @@ export async function LeaveGroup(Pool, Viewer, Body) {
 	}
 }
 
-export async function RenameGroup(Pool, Viewer, Body, Name) {
+async function RenameGroup(Pool, Viewer, Body, Name) {
 	const Room = await GroupOf(Pool, Viewer, Body);
 	const Clean = CleanName(Name);
 	if (Clean === Room.name) return Room;
@@ -317,7 +319,7 @@ async function SendMessage(Context, Body) {
 	const Room = await Conversation(Pool, User.id, Body);
 	const Others = Room.members.map(Member => Member.user_id).filter(Id => Id !== User.id);
 	const Fail = Code => ({ status: Code, client_message_id: Body.client_message_id ?? '', server_message_id: '0', check_code: '0', check_message: '' });
-	if (Room.conversation_type === 1 && (await Pool.query(`SELECT ${BlockedBetween('$1::bigint', '$2::bigint')} AS blocked`, [User.id, Others[0]])).rows[0].blocked) return Fail(SendStatus.Blocked);
+	if (Room.conversation_type === 1 && await IsBlocked(Pool, User.id, Others[0])) return Fail(SendStatus.Blocked);
 	if (Room.conversation_type === 1 && await Audience(Pool, User.id, Others[0]) === 3) return Fail(SendStatus.NotAllowed);
 	const Restricted = await ActiveRestriction(Pool, User.id, 'message');
 	if (Restricted) return { ...Fail(SendStatus.CheckFailed), check_code: '7195', check_message: JSON.stringify({ status_code: 7195, status_msg: { msg_content: { tips: `${RestrictionText(Restricted)} {{1}}`, template: [{ name: 'Feedback', key: '1' }] } } }) };
@@ -417,7 +419,7 @@ const Handlers = {
 		if (!Misc.messageReactions) return Fail(3);
 		const Room = await Conversation(Pool, User.id, Change);
 		const Others = Room.members.map(Member => Member.user_id).filter(Id => Id !== User.id);
-		if (Room.conversation_type === 1 && (await Pool.query(`SELECT ${BlockedBetween('$1::bigint', '$2::bigint')} AS blocked`, [User.id, Others[0]])).rows[0].blocked) return Fail(3);
+		if (Room.conversation_type === 1 && await IsBlocked(Pool, User.id, Others[0])) return Fail(3);
 		if (await ActiveRestriction(Pool, User.id, 'message')) return Fail(3);
 		const Contents = (Change.modify_property_content ?? []).slice(0, 10);
 		if (!Contents.length || Contents.some(Content => ![0, 1].includes(Number(Content.operation ?? 0)) || !/^e:[^\s]{1,40}$/u.test(String(Content.key ?? '')) || String(Content.value ?? '').length > 200)) return Fail(2);
@@ -710,9 +712,7 @@ async function Groups(Context) {
 	const Path = Url.pathname.slice('/api/v1/im/groups'.length);
 	if (Path === '/friends') {
 		RequireMethod(Request, ['GET']);
-		const Rows = (await Pool.query(`SELECT u.id::text, u.username, u.display_name, u.avatar_name FROM users u WHERE u.id <> $1 AND u.suspended_at IS NULL AND u.dm_friends <> 3
-			AND EXISTS (SELECT 1 FROM follows WHERE follower_id = $1 AND following_id = u.id) AND EXISTS (SELECT 1 FROM follows WHERE follower_id = u.id AND following_id = $1)
-			AND NOT ${BlockedBetween('$1::bigint', 'u.id')} ORDER BY lower(u.display_name), u.id LIMIT 500`, [User.id])).rows;
+		const Rows = (await Pool.query(`SELECT u.id::text, u.username, u.display_name, u.avatar_name FROM users u WHERE ${FriendSql} ORDER BY lower(u.display_name), u.id LIMIT 500`, [User.id])).rows;
 		Json(Response, { friends: Rows.map(Row => ({ id: Row.id, username: Row.username, name: Row.display_name, avatar: AvatarUrl(Row, Config.Origin) })) }); return true;
 	}
 	if (Request.method !== 'GET') { RequireCsrf(Request, User); Limiter.Hit(`groups:${User.id}`, 60); }

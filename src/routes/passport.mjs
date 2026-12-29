@@ -1,5 +1,5 @@
 import { randomInt } from 'node:crypto';
-import { CreateUser, Hash, Login, PasswordHash, RequireCsrf, SessionCookie, ClientInfo, RecordEvent } from '../auth.mjs';
+import { CreateUser, Hash, Login, PasswordHash, RequireCsrf, SessionCookie, ClientInfo, RecordEvent, NormalEmail } from '../auth.mjs';
 import { MailConfigured, SendMail, SignupCodes } from '../mail.mjs';
 import { Escape, HttpError, Json, ReadBody, RequireMethod } from '../http.mjs';
 import { AvatarUrl } from '../store.mjs';
@@ -16,12 +16,6 @@ export function DecodePassportValue(Value, Mixed) {
 	catch { throw new HttpError(400, 'InvalidLogin'); }
 }
 
-const NormalEmail = Value => {
-	const Email = String(Value ?? '').trim().toLowerCase();
-	if (Email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(Email)) throw new HttpError(400, 'InvalidEmail');
-	return Email;
-};
-
 const SignupMessages = {
 	RegistrationClosed: 'Sign-ups are closed on this instance.', InvalidInvite: 'That invite code isn\u2019t valid or has expired.', InviteNeeded: 'Enter your invite code.', EmailTaken: 'This email is already registered. Try logging in.',
 	InvalidEmail: 'Enter a valid email address.', PasswordNeeds12To256Bytes: 'Use at least 12 characters for your password.', TooYoung: 'Sorry, looks like you\u2019re not eligible to sign up.',
@@ -29,8 +23,7 @@ const SignupMessages = {
 	CouldntSendMail: 'Couldn\u2019t send the code. Try again later.', WaitBeforeResending: 'Wait a minute before sending another code.', TryLater: 'Too many attempts. Try again later.',
 };
 function SignupError(Response, Error) {
-	const Name = Object.hasOwn(SignupMessages, Error.message) ? Error.message : Error.status === 429 ? 'TryLater' : Error.message;
-	Json(Response, { message: 'error', data: { error_code: Name === 'EmailTaken' ? 1023 : Name === 'TryLater' ? 7 : 1203, description: SignupMessages[Name] ?? 'Something went wrong. Please try again.' } });
+	Json(Response, { message: 'error', data: { error_code: Error.message === 'EmailTaken' ? 1023 : Error.message === 'TryLater' ? 7 : 1203, description: SignupMessages[Error.message] ?? 'Something went wrong. Please try again.' } });
 }
 
 async function SendCode({ Pool, Config }, Email, Purpose) {
@@ -64,9 +57,9 @@ async function CheckCode(Pool, Email, Purpose, Code) {
 function OldEnough(Value) {
 	const Match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(Value ?? ''));
 	if (!Match) return false;
-	const Now = new Date(), Birth = new Date(Date.UTC(+Match[1], +Match[2] - 1, +Match[3]));
+	const Now = new Date();
 	const Thirteenth = new Date(Date.UTC(+Match[1] + 13, +Match[2] - 1, +Match[3]));
-	return !Number.isNaN(Birth.getTime()) && Thirteenth <= Now;
+	return Thirteenth <= Now;
 }
 
 export function PassportUser(User, Config) {
@@ -97,7 +90,7 @@ export async function Passport(Context) {
 		} catch (Error) {
 			if (!Error.status) throw Error;
 			if (Error.UserId) { Json(Response, { message: 'error', data: { error_code: 1091, description: 'This account was permanently banned.', user_id_str: Error.UserId, verify_ticket: BanTicket(Error.UserId) } }); return true; }
-			const Description = { 429: 'Too many attempts. Try again later.', 403: 'This account is suspended.' }[Error.status] ?? 'Username or password is incorrect.';
+			const Description = Error.status === 429 ? 'Too many attempts. Try again later.' : 'Username or password is incorrect.';
 			Json(Response, { message: 'error', data: { error_code: Error.status === 429 ? 7 : 1001, description: Description } });
 		}
 		return true;

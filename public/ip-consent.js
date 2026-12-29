@@ -8,7 +8,6 @@
 	if (Account && Cookie) { Save(Cookie === '1').catch(() => {}); return; }
 	if (!Account && Cookie) return;
 	function Ask() {
-		if (document.querySelector('.KittokIpDialog')) return;
 		const Dialog = document.createElement('dialog');
 		Dialog.className = 'KittokBadgeDialog KittokIpDialog';
 		Dialog.setAttribute('aria-labelledby', 'kittok-ip-title');

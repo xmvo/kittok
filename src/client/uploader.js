@@ -1,6 +1,5 @@
 class KittokUploader {
-	constructor(Options) {
-		this.Options = Options;
+	constructor() {
 		this.Files = new Map();
 		this.Handlers = {};
 	}

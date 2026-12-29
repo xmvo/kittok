@@ -4,8 +4,9 @@ import { Transaction } from './db.mjs';
 import { RemovedSql, ForYouIneligibleSql } from './moderation.mjs';
 import { PublicBadges } from './badges.mjs';
 import { Fallbacks, Misc } from './settings.mjs';
-import { VideoVisibleSql, CommentsAllowedSql, SetFollow, AssertVideoVisible } from './privacy.mjs';
+import { VideoVisibleSql, CommentsAllowedSql, AssertVideoVisible, LockPair } from './privacy.mjs';
 
+export const StatsPair = Stats => ({ stats: Stats, statsV2: Object.fromEntries(Object.entries(Stats).map(([Key, Value]) => [Key, String(Value)])) });
 export const AvatarUrl = (User, Origin) => User.avatar_name ? `${Origin}/media/${User.avatar_name}` : `${Origin}${Fallbacks.avatar}`;
 
 export function UserShape(User, Origin) {
@@ -73,8 +74,7 @@ export const RelationSql = (Viewer, Target) => `CASE
 export async function SetBlock(Pool, Blocker, Blocked, On) {
 	if (Blocker === Blocked) throw new HttpError(400, 'CannotBlockYourself');
 	return Transaction(Pool, async Client => {
-		await Client.query('SELECT id FROM users WHERE id = ANY($1::bigint[]) ORDER BY id FOR NO KEY UPDATE', [[Blocker, Blocked]]);
-		if (!(await Client.query('SELECT 1 FROM users WHERE id = $1', [Blocked])).rowCount) throw new HttpError(404, 'UserNotFound');
+		if ((await LockPair(Client, Blocker, Blocked)).rowCount < 2) throw new HttpError(404, 'UserNotFound');
 		if (On) {
 			await Client.query('INSERT INTO blocks(blocker_id, blocked_id) VALUES ($1, $2) ON CONFLICT DO NOTHING', [Blocker, Blocked]);
 			await Client.query('DELETE FROM follow_requests WHERE (follower_id = $1 AND following_id = $2) OR (follower_id = $2 AND following_id = $1)', [Blocker, Blocked]);
@@ -262,7 +262,7 @@ export function VideoShape(Row, Origin, Mentioned, Viewer) {
 		.map(Name => ({ id: TagId(Name), title: Name, desc: '', profileThumb: '', profileMedium: '', profileLarger: '', coverThumb: '', coverMedium: '', coverLarger: '', isCommerce: false }));
 	return {
 		id: Row.id, desc: Row.description, createTime: Math.floor(new Date(Row.created_at).getTime() / 1000), isPinnedItem: Boolean(Row.pinned_at),
-		author: Author, stats: Stats, statsV2: Object.fromEntries(Object.entries(Stats).map(([Key, Value]) => [Key, String(Value)])),
+		author: Author, ...StatsPair(Stats),
 		video: {
 			id: Row.id, width: Row.width, height: Row.height, duration: Row.duration, ratio: `${Row.height}p`,
 			playAddr: `${Origin}/media/${Row.file_name}`, downloadAddr: `${Origin}/api/v1/videos/${Row.id}/download`,
@@ -285,8 +285,6 @@ export async function AddComment(Pool, VideoId, AuthorId, Text, ParentId = null)
 	await AssertVideoVisible(Pool, VideoId, AuthorId);
 	const Exists = await Pool.query(`SELECT v.author_id, ${CommentsAllowedSql('$2::bigint')} AS allowed FROM videos v JOIN users u ON u.id = v.author_id WHERE v.id = $1`, [VideoId, AuthorId]);
 	if (!Exists.rows[0]?.allowed) throw new HttpError(403, 'CommentsNotAllowed');
-	if (!Exists.rowCount) throw new HttpError(404, 'VideoNotFound');
-	if ((await Pool.query(`SELECT ${BlockedBetween('$1', '$2')} AS blocked`, [AuthorId, Exists.rows[0].author_id])).rows[0].blocked) throw new HttpError(403, 'BlockedRelationship');
 	const Added = await Pool.query(`INSERT INTO comments(video_id, author_id, body, parent_id)
 		SELECT $1::bigint, $2::bigint, $3::text, Parent.root FROM (
 			SELECT NULL::bigint AS root WHERE $4::bigint IS NULL
@@ -294,13 +292,13 @@ export async function AddComment(Pool, VideoId, AuthorId, Text, ParentId = null)
 		) Parent
 		RETURNING id, body, created_at, parent_id`, [VideoId, AuthorId, Text.trim(), ParentId]);
 	if (!Added.rowCount) throw new HttpError(404, 'CommentNotFound');
-	return Added.rows[0];
+	return { ...Added.rows[0], video_author: Exists.rows[0].author_id };
 }
 
-export async function SetRelation(Pool, Table, Columns, Values, Enabled) {
-	const Allowed = { likes: ['user_id', 'video_id'], favorites: ['user_id', 'video_id'], reposts: ['user_id', 'video_id'], follows: ['follower_id', 'following_id'], comment_likes: ['user_id', 'comment_id'] };
-	if (JSON.stringify(Allowed[Table]) !== JSON.stringify(Columns)) throw new Error('InvalidRelation');
-	if (Table === 'follows') return SetFollow(Pool, Values[0], Values[1], Enabled);
+export async function SetRelation(Pool, Table, Values, Enabled) {
+	const Allowed = { likes: ['user_id', 'video_id'], favorites: ['user_id', 'video_id'], reposts: ['user_id', 'video_id'], comment_likes: ['user_id', 'comment_id'] };
+	const Columns = Allowed[Table];
+	if (!Columns) throw new Error('InvalidRelation');
 	if (Enabled && ['likes', 'favorites', 'reposts'].includes(Table)) await AssertVideoVisible(Pool, Values[1], Values[0]);
 	if (Enabled && Table === 'comment_likes') {
 		const Comment = (await Pool.query('SELECT video_id FROM comments WHERE id = $1', [Values[1]])).rows[0];

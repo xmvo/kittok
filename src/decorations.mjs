@@ -1,5 +1,5 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { HttpError } from './http.mjs';
 import { Misc } from './settings.mjs';
@@ -71,17 +71,13 @@ export async function SaveCollectibles(Config, Categories) {
 	return CollectibleCounts();
 }
 
-export function AvatarDecoration(Value) {
+const Choice = (Known, Code) => Value => {
 	if (Value === '' || Value === null) return '';
-	if (typeof Value !== 'string' || !ById.has(Value)) throw new HttpError(400, 'InvalidAvatarDecoration');
+	if (typeof Value !== 'string' || !Known().has(Value)) throw new HttpError(400, Code);
 	return Value;
-}
-
-export function Nameplate(Value) {
-	if (Value === '' || Value === null) return '';
-	if (typeof Value !== 'string' || !PlateById.has(Value)) throw new HttpError(400, 'InvalidNameplate');
-	return Value;
-}
+};
+export const AvatarDecoration = Choice(() => ById, 'InvalidAvatarDecoration');
+export const Nameplate = Choice(() => PlateById, 'InvalidNameplate');
 export const PublicNameplate = User => Misc.nameplates && PlateById.has(User.nameplate) ? PlateShape(PlateById.get(User.nameplate)) : null;
 
 export const NameFonts = [11, 12, 3, 4, 6, 7, 8, 10, 13, 14, 15, 16];
@@ -95,22 +91,24 @@ export function NameStyle(Value) {
 }
 export const PublicNameStyle = User => Misc.nameStyles && User.name_style ? User.name_style : null;
 
-export async function NameplateFile(Config, Id, Kind) {
-	if (!PlateById.has(Id)) throw new HttpError(404, 'NameplateNotFound');
-	const Directory = join(Config.MediaDir, 'nameplates');
-	const File = join(Directory, `${Id}.${Kind}`);
+async function FetchCached(File, Url, Timeout, Type, Code) {
 	const Cached = await readFile(File).catch(() => null);
 	if (Cached) return Cached;
 	if (!Pending.has(File)) Pending.set(File, (async () => {
-		const Remote = await fetch(`https://cdn.discordapp.com/media/v1/collectibles-shop/${Id}/${Kind === 'png' ? 'static' : 'video'}`, { signal: AbortSignal.timeout(20000) }).catch(() => null);
-		if (!Remote?.ok || Remote.headers.get('content-type') !== (Kind === 'png' ? 'image/png' : 'video/webm')) throw new HttpError(502, 'CouldntFetchNameplate');
+		const Remote = await fetch(Url, { signal: AbortSignal.timeout(Timeout) }).catch(() => null);
+		if (!Remote?.ok || Remote.headers.get('content-type') !== Type) throw new HttpError(502, Code);
 		const Data = Buffer.from(await Remote.arrayBuffer());
-		await mkdir(Directory, { recursive: true });
-		const Temporary = join(Directory, `.${randomUUID()}`);
+		await mkdir(dirname(File), { recursive: true });
+		const Temporary = join(dirname(File), `.${randomUUID()}`);
 		await writeFile(Temporary, Data); await rename(Temporary, File);
 		return Data;
 	})().finally(() => Pending.delete(File)));
 	return Pending.get(File);
+}
+
+export async function NameplateFile(Config, Id, Kind) {
+	if (!PlateById.has(Id)) throw new HttpError(404, 'NameplateNotFound');
+	return FetchCached(join(Config.MediaDir, 'nameplates', `${Id}.${Kind}`), `https://cdn.discordapp.com/media/v1/collectibles-shop/${Id}/${Kind === 'png' ? 'static' : 'video'}`, 20000, Kind === 'png' ? 'image/png' : 'video/webm', 'CouldntFetchNameplate');
 }
 
 export function PublicDecoration(User) {
@@ -120,18 +118,5 @@ export function PublicDecoration(User) {
 
 export async function DecorationImage(Config, Asset, Still) {
 	if (!ByAsset.has(Asset)) throw new HttpError(404, 'DecorationNotFound');
-	const Directory = join(Config.MediaDir, 'decorations');
-	const File = join(Directory, `${Asset}${Still ? '-static' : ''}.png`);
-	const Cached = await readFile(File).catch(() => null);
-	if (Cached) return Cached;
-	if (!Pending.has(File)) Pending.set(File, (async () => {
-		const Remote = await fetch(`https://cdn.discordapp.com/avatar-decoration-presets/${Asset}.png?size=240&passthrough=${Still ? 'false' : 'true'}`, { signal: AbortSignal.timeout(15000) }).catch(() => null);
-		if (!Remote?.ok || Remote.headers.get('content-type') !== 'image/png') throw new HttpError(502, 'CouldntFetchDecoration');
-		const Data = Buffer.from(await Remote.arrayBuffer());
-		await mkdir(Directory, { recursive: true });
-		const Temporary = join(Directory, `.${randomUUID()}`);
-		await writeFile(Temporary, Data); await rename(Temporary, File);
-		return Data;
-	})().finally(() => Pending.delete(File)));
-	return Pending.get(File);
+	return FetchCached(join(Config.MediaDir, 'decorations', `${Asset}${Still ? '-static' : ''}.png`), `https://cdn.discordapp.com/avatar-decoration-presets/${Asset}.png?size=240&passthrough=${Still ? 'false' : 'true'}`, 15000, 'image/png', 'CouldntFetchDecoration');
 }

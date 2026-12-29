@@ -1,12 +1,12 @@
 import { HttpError, Id, Json, RequireMethod } from '../http.mjs';
 import { RequireCsrf } from '../auth.mjs';
 import { AssertVideoVisible, VideoVisibleSql } from '../privacy.mjs';
-import { StoryStatusSql, UserShape, UserStats, Videos } from '../store.mjs';
+import { StatsPair, StoryStatusSql, UserShape, UserStats, Videos } from '../store.mjs';
 
 const Visible = `s.story_expires_at > now() AND ${VideoVisibleSql('$1::bigint', 's', 'su')}`;
 const PageSize = 4;
 const UserColumns = 'u.id, u.username, u.display_name, u.bio, u.avatar_name, u.verified, u.pride_flag, u.user_badges, u.private_account, u.allow_downloads';
-const Stats = async (Pool, Id) => { const Values = await UserStats(Pool, Id); return { stats: Values, statsV2: Object.fromEntries(Object.entries(Values).map(([Key, Value]) => [Key, String(Value)])) }; };
+const Stats = async (Pool, Id) => StatsPair(await UserStats(Pool, Id));
 
 async function StoryIds(Pool, Viewer, Author) {
 	return (await Pool.query(`SELECT s.id::text, s.created_at, EXISTS (SELECT 1 FROM story_views sv WHERE sv.story_id = s.id AND sv.viewer_id = $1) AS viewed
@@ -53,7 +53,7 @@ export async function Stories(Context) {
 	}
 	if (Path === '/api/story/batch/item_list/') {
 		RequireMethod(Request, ['GET']);
-		const Insert = /^\d{1,19}$/.test(Params.get('insertStoryId') ?? '') ? Params.get('insertStoryId') : null;
+		const Insert = Params.get('insertStoryId');
 		const Lists = await Promise.all(Authors(Params.get('authorIds')).map(Author => Page(Pool, Config, Viewer, Author, { Insert })));
 		return Ok({ batchStoryItemLists: Lists.filter(Boolean) });
 	}
