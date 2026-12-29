@@ -122,6 +122,9 @@ test('original login page preserves its own build and startup state while keepin
 	assert.equal((await fetch(Origin + '/account', { redirect: 'manual' })).headers.get('location'), '/login');
 	assert.equal((await fetch(Origin + '/foryou?lang=en', { redirect: 'manual' })).headers.get('location'), '/?lang=en');
 	assert.equal(RewriteAssets('https://www.tiktok.com/foryou?lang=en', Origin), Origin + '/foryou?lang=en');
+	// ad blockers drop "/cookie-banner", so the chunk is requested under another name
+	assert.equal(RewriteAssets('({429:"cookie-banner"})', Origin), '({429:"kk-cn"})');
+	assert.equal((await fetch(Origin + '/_client/lf16-tiktok-web.tiktokcdn-us.com/obj/tiktok-web-tx/tiktok/webapp/login/experimental/webapp-login-page/static/js/async/kk-cn.ec823b29.js')).status, 200);
 });
 
 test('native Passport sign-in decodes the original SDK request and creates a revocable local session', async () => {

@@ -61,6 +61,8 @@ export async function Asset(Value) {
 }
 
 export function RewriteAssets(Text, Origin) {
+	// Ad blockers' cookie lists block "/cookie-banner" off tiktok.com, which crashes the login page. server.mjs maps the name back.
+	Text = Text.replace(/(\d+):"cookie-banner"/g, '$1:"kk-cn"');
 	for (const Host of AssetHosts) {
 		Text = Text.replaceAll(`https://${Host}`, `/_client/${Host}`)
 			.replaceAll(`//${Host}`, `/_client/${Host}`);

@@ -76,7 +76,7 @@ const Server = createServer(async (Request, Response) => {
 		if (Path === '/health/ready') { await Pool.query('SELECT 1'); return Json(Response, { status: 'Ready' }); }
 		if (Path.startsWith('/_client/') || Path === LoginManifestPath || Path.startsWith('/web-static-js/')) {
 			RequireMethod(Request, ['GET', 'HEAD']);
-			const Upstream = new URL(Path === LoginManifestPath ? LoginManifestUrl : Path.startsWith('/web-static-js/') ? `https://www.tiktok.com${Path}` : `https://${Path.slice('/_client/'.length)}${Url.search}`);
+			const Upstream = new URL(Path === LoginManifestPath ? LoginManifestUrl : Path.startsWith('/web-static-js/') ? `https://www.tiktok.com${Path}` : `https://${Path.slice('/_client/'.length).replace('/kk-cn.', '/cookie-banner.')}${Url.search}`);
 			try { AssetUrl(Upstream.href); } catch { throw new HttpError(403, 'AssetNotAllowed'); }
 			let Body = await Asset(Upstream.href);
 			const Ext = extname(Upstream.pathname);
