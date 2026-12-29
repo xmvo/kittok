@@ -1,8 +1,8 @@
-import { AssertVideoVisible, PostSettings, SetPrivateAccount } from '../privacy.mjs';
+import { AssertVideoVisible, PostSettings, SetPrivateAccount, SetFollow } from '../privacy.mjs';
 import { rm } from 'node:fs/promises';
 import { HttpError, Id, Json, ReadBody, RequireMethod } from '../http.mjs';
 import { CreateUser, Login, RequireCsrf, SessionCookie, ClientInfo } from '../auth.mjs';
-import { UserShape, UserStats, FindUser, Videos, SetRelation, AddComment, SetBlock } from '../store.mjs';
+import { UserShape, FindUser, Videos, SetRelation, AddComment, SetBlock } from '../store.mjs';
 import { DownloadCopy, ImportVideo, ReceiveVideo, ServeMedia, WarmDownloads } from '../media.mjs';
 import { AssertAllowed, RemovedSql } from '../moderation.mjs';
 import { BadgeCatalog, BadgeSvg, PrideFlag, PublicBadges } from '../badges.mjs';
@@ -222,7 +222,7 @@ export async function Api(Context) {
 			Json(Response, { id, body, created_at }, 201); return true;
 		}
 		RequireMethod(Request, ['PUT', 'DELETE']); RequireCsrf(Request, User);
-		await SetRelation(Pool, Match[2] === 'like' ? 'likes' : 'favorites', ['user_id', 'video_id'], [User.id, VideoId], Request.method === 'PUT');
+		await SetRelation(Pool, Match[2] === 'like' ? 'likes' : 'favorites', [User.id, VideoId], Request.method === 'PUT');
 		Json(Response, { ok: true }); return true;
 	}
 	const Follow = Path.match(/^\/api\/v1\/users\/([a-z0-9_]+)\/(follow|block)$/);
@@ -230,11 +230,10 @@ export async function Api(Context) {
 		RequireMethod(Request, ['PUT', 'DELETE']); RequireCsrf(Request, User);
 		const Target = await FindUser(Pool, Follow[1]);
 		if (Follow[2] === 'follow' && Request.method === 'PUT') {
-			if ((await Pool.query('SELECT 1 FROM users WHERE id = $1 AND suspended_at IS NOT NULL', [Target.id])).rowCount) throw new HttpError(404, 'UserNotFound');
 			await AssertAllowed(Pool, User, 'follow');
 		}
 		if (Follow[2] === 'block') await SetBlock(Pool, User.id, Target.id, Request.method === 'PUT');
-		else await SetRelation(Pool, 'follows', ['follower_id', 'following_id'], [User.id, Target.id], Request.method === 'PUT');
+		else await SetFollow(Pool, User.id, Target.id, Request.method === 'PUT');
 		Json(Response, { ok: true }); return true;
 	}
 	return false;

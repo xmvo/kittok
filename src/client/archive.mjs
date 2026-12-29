@@ -38,14 +38,14 @@ export async function MessageUploader(Original) {
 	return Buffer.from(`(self.${Match[1]}=self.${Match[1]}||[]).push([[${Match[2]}],{${Match[3]}:function(e){e.exports=${Shim.trim()}}}]);`);
 }
 
+const BrowserHeaders = { 'user-agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36' };
 export const AssetFile = Value => join(ClientDir, 'assets', createHash('sha256').update(AssetUrl(Value).href).digest('hex'));
 
-export async function Asset(Value, { Refresh = false } = {}) {
+export async function Asset(Value) {
 	const Url = AssetUrl(Value);
-	const Key = createHash('sha256').update(Url.href).digest('hex');
 	const Path = AssetFile(Value);
-	if (!Refresh) try { return await readFile(Path); } catch (Error) { if (Error.code !== 'ENOENT') throw Error; }
-	if (Pending.has(Key)) return Pending.get(Key);
+	try { return await readFile(Path); } catch (Error) { if (Error.code !== 'ENOENT') throw Error; }
+	if (Pending.has(Path)) return Pending.get(Path);
 	const Work = (async () => {
 		const Response = await fetch(Url, { redirect: 'error', signal: AbortSignal.timeout(30000) });
 		if (!Response.ok) throw new Error(`AssetHTTP${Response.status}`);
@@ -56,11 +56,13 @@ export async function Asset(Value, { Refresh = false } = {}) {
 		await writeFile(Path, Body);
 		return Body;
 	})();
-	Pending.set(Key, Work);
-	try { return await Work; } finally { Pending.delete(Key); }
+	Pending.set(Path, Work);
+	try { return await Work; } finally { Pending.delete(Path); }
 }
 
 export function RewriteAssets(Text, Origin) {
+	// Ad blockers' cookie lists block "/cookie-banner" off tiktok.com, which crashes the login page. server.mjs maps the name back.
+	Text = Text.replace(/(\d+):"cookie-banner"/g, '$1:"kk-cn"');
 	for (const Host of AssetHosts) {
 		Text = Text.replaceAll(`https://${Host}`, `/_client/${Host}`)
 			.replaceAll(`//${Host}`, `/_client/${Host}`);
@@ -92,7 +94,7 @@ async function CapturePage(Source, Name, Label, Scripts, Refresh) {
 	if (Captures.has(Name)) return Captures.get(Name);
 	const Job = (async () => {
 		const Response = await fetch(Source, {
-			headers: { 'user-agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36' },
+			headers: BrowserHeaders,
 			signal: AbortSignal.timeout(30000),
 		});
 		if (!Response.ok) throw new Error(`${Label}PageHTTP${Response.status}`);
@@ -127,7 +129,7 @@ const NotFoundSources = {
 export async function CaptureNotFoundData() {
 	await mkdir(join(ClientDir, 'notfound'), { recursive: true });
 	for (const [Name, Source] of Object.entries(NotFoundSources)) {
-		const Response = await fetch(Source, { headers: { 'user-agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36' }, signal: AbortSignal.timeout(30000) });
+		const Response = await fetch(Source, { headers: BrowserHeaders, signal: AbortSignal.timeout(30000) });
 		if (!Response.ok) throw new Error(`NotFoundDataHTTP${Response.status}`);
 		const Value = await Response.json();
 		if (Name === 'common-app-context.json') Object.assign(Value, { wid: '1000000000000000000', odinId: '1000000000000000000', encryptedWebid: '', csrfToken: '', nonce: '', requestId: 'local', webIdCreatedTime: '0', userAgent: '' });

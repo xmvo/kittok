@@ -41,12 +41,6 @@ async function Audit(Pool, User, Action, Target, Detail = '') {
 	await Pool.query('INSERT INTO admin_actions(admin_id, action, target, detail) VALUES ($1, $2, $3, $4)', [User.id, Action, Target, Detail.slice(0, 500)]);
 }
 
-async function DeleteVideos(Pool, Config, Where, Values) {
-	const Removed = await Pool.query(`DELETE FROM videos WHERE ${Where} RETURNING file_name, cover_name, download_name`, Values);
-	for (const Row of Removed.rows) await Promise.all([RemoveMedia(Config, Row.file_name), RemoveMedia(Config, Row.cover_name), Row.download_name && RemoveMedia(Config, Row.download_name)]);
-	return Removed.rowCount;
-}
-
 export async function Admin(Context) {
 	const { Request, Response, Url, Pool, Config, User, Unknown } = Context;
 	const MediaShape = Media => Media && { kind: Media.kind, url: `${Config.Origin}/api/v1/im/media/${Media.uri}?review=1`, cover: Media.kind === 'video' ? `${Config.Origin}/api/v1/im/media/${Media.uri}/cover?review=1` : null };
@@ -193,8 +187,7 @@ export async function Admin(Context) {
 				(SELECT count(*)::int FROM videos) AS videos, (SELECT count(*)::int FROM comments) AS comments, (SELECT count(*)::int FROM sessions WHERE expires_at > now()) AS sessions`)).rows[0];
 			const Daily = (await Pool.query(`SELECT d::date AS day, (SELECT count(*)::int FROM moderation_decisions WHERE created_at::date = d::date) AS decisions,
 				(SELECT count(*)::int FROM reports WHERE created_at::date = d::date) AS reports FROM generate_series(current_date - 13, current_date, interval '1 day') d ORDER BY d`)).rows;
-			const Missing = [...(Unknown ?? new Map())].sort((A, B) => B[1] - A[1]).slice(0, 6).map(([Call, Count]) => ({ call: Call, count: Count }));
-			Json(Response, { counts: Counts, daily: Daily, missing: Missing, registration: Config.Registration }); return true;
+			Json(Response, { counts: Counts, daily: Daily }); return true;
 		}
 		if (Route === 'tickets') {
 			const Rows = (await Pool.query(`SELECT r.target_type, r.target_id, count(*)::int AS reports, min(r.created_at) AS first_at, max(r.created_at) AS last_at, min(r.id) AS report_id,
@@ -397,7 +390,6 @@ export async function Admin(Context) {
 		} else if (Action === 'unsuspend') {
 			const Bans = (await Pool.query("SELECT id FROM moderation_decisions WHERE owner_id = $1 AND account_action = 'ban' AND reversed_at IS NULL", [Target])).rows;
 			for (const Ban of Bans) await ReverseDecision(Pool, User, Ban.id, String(Body.reason ?? '').trim() || 'Unsuspended by an administrator');
-			await Pool.query('UPDATE users SET suspended_at = NULL WHERE id = $1', [Target]);
 		} else if (Action === 'role') {
 			if (!['admin', 'member'].includes(Body.role)) throw new HttpError(400, 'InvalidRole');
 			await Pool.query('UPDATE users SET role = $2 WHERE id = $1', [Target, Body.role]); Detail = Body.role;
@@ -410,7 +402,6 @@ export async function Admin(Context) {
 		} else if (Action === 'violations') {
 			const Category = String(Body.category ?? ''), Reason = String(Body.reason ?? '').trim();
 			if (!Categories.includes(Category)) throw new HttpError(400, 'InvalidCategory');
-			if (!Reason || Reason.length > 1000) throw new HttpError(400, 'InvalidReason');
 			const VideoId = Body.video_id ? Id(Body.video_id) : null, CommentId = Body.comment_id ? Id(Body.comment_id) : null;
 			if (VideoId && !(await Pool.query('SELECT 1 FROM videos WHERE id = $1 AND author_id = $2', [VideoId, Target])).rowCount) throw new HttpError(400, 'VideoNotTheirs');
 			if (CommentId && !(await Pool.query('SELECT 1 FROM comments WHERE id = $1 AND author_id = $2', [CommentId, Target])).rowCount) throw new HttpError(400, 'CommentNotTheirs');
@@ -446,7 +437,9 @@ export async function Admin(Context) {
 	if (AppealMatch) { Json(Response, await ReviewAppeal(Pool, User, AppealMatch[1], Body.outcome, Body.reason)); return true; }
 	const VideoMatch = Route.match(/^videos\/(\d+)\/delete$/);
 	if (VideoMatch) {
-		if (!await DeleteVideos(Pool, Config, 'id = $1', [Id(VideoMatch[1])])) throw new HttpError(404, 'VideoNotFound');
+		const Row = (await Pool.query('DELETE FROM videos WHERE id = $1 RETURNING file_name, cover_name, download_name', [Id(VideoMatch[1])])).rows[0];
+		if (!Row) throw new HttpError(404, 'VideoNotFound');
+		await Promise.all([RemoveMedia(Config, Row.file_name), RemoveMedia(Config, Row.cover_name), Row.download_name && RemoveMedia(Config, Row.download_name)]);
 		await Audit(Pool, User, 'video.delete', VideoMatch[1]);
 		Json(Response, { ok: true }); return true;
 	}

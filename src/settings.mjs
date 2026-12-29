@@ -102,14 +102,12 @@ function Apply(Config, Key, Value) {
 export async function LoadSettings(Pool, Config) {
 	Config.Features = Object.fromEntries(Object.keys(Features).map(Name => [Name, true]));
 	for (const Name of Object.keys(Misc)) Misc[Name] = true;
-	Config.Misc = Misc;
 	Config.Announcement = { text: '', link: '', version: 0 };
 	Config.Rules = '';
 	Config.Brand = {};
 	Config.Moderation = DefaultThresholds;
 	Config.MailCodes = true;
-	Config.EnvMail ??= { url: Config.SmtpUrl, from: Config.MailFrom };
-	[Config.SmtpUrl, Config.MailFrom, Config.MailSetting] = [Config.EnvMail.url, Config.EnvMail.from, null];
+	Config.EnvMail = { url: Config.SmtpUrl, from: Config.MailFrom };
 	Fallbacks.avatar = BrandSlots.avatar;
 	for (const Row of (await Pool.query('SELECT key, value FROM settings')).rows) Apply(Config, Row.key, Row.value);
 }

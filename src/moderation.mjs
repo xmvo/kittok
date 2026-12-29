@@ -30,7 +30,7 @@ const RestrictionPhrase = Restriction => `you're restricted from ${{ upload: 'po
 export const RestrictionText = Restriction => `Due to Community Guideline violations, ${RestrictionPhrase(Restriction)}.`;
 
 export async function ActiveRestriction(Pool, UserId, Feature) {
-	const Result = await Pool.query(`SELECT id, feature, expires_at, reason FROM moderation_restrictions WHERE user_id = $1 AND feature = $2 AND lifted_at IS NULL
+	const Result = await Pool.query(`SELECT id, decision_id, feature, expires_at, reason FROM moderation_restrictions WHERE user_id = $1 AND feature = $2 AND lifted_at IS NULL
 		AND (expires_at IS NULL OR expires_at > now()) ORDER BY expires_at DESC NULLS FIRST LIMIT 1`, [UserId, Feature]);
 	return Result.rows[0] ?? null;
 }
@@ -73,7 +73,7 @@ async function Decide(Client, Moderator, Input, Thresholds) {
 	if (!PolicyCategories.includes(Category) || !Reason || Reason.length > 1000) throw new HttpError(400, 'InvalidReason');
 	if (!['none', 'remove', 'fyf_ineligible'].includes(Content) || !['none', 'strike', 'ban'].includes(Account)) throw new HttpError(400, 'InvalidDecision');
 	if (Content === 'fyf_ineligible' && Type !== 'video' || Content === 'remove' && Type === 'user') throw new HttpError(400, 'InvalidDecision');
-	if (Restrictions.length > Object.keys(RestrictableFeatures).length || Restrictions.some(Entry => !RestrictableFeatures[Entry?.feature] || !(Entry.hours === null || RestrictionHours.includes(Number(Entry.hours))))) throw new HttpError(400, 'InvalidRestriction');
+	if (Restrictions.some(Entry => !RestrictableFeatures[Entry?.feature] || !(Entry.hours === null || RestrictionHours.includes(Number(Entry.hours))))) throw new HttpError(400, 'InvalidRestriction');
 	if (new Set(Restrictions.map(Entry => Entry.feature)).size !== Restrictions.length) throw new HttpError(400, 'InvalidRestriction');
 	if (Content === 'none' && Account === 'none' && !Restrictions.length) throw new HttpError(400, 'InvalidDecision');
 	const TargetId = Id(Input.target_id);
@@ -137,7 +137,7 @@ async function Undo(Client, Moderator, DecisionId) {
 	if (!Decision) throw new HttpError(404, 'DecisionNotFound');
 	await Client.query('UPDATE moderation_restrictions SET lifted_at = now(), lifted_by = $2 WHERE decision_id = $1 AND lifted_at IS NULL', [Decision.id, Moderator.id]);
 	if (Decision.account_action === 'ban' && !(await Client.query("SELECT 1 FROM moderation_decisions WHERE owner_id = $1 AND account_action = 'ban' AND reversed_at IS NULL", [Decision.owner_id])).rowCount) {
-		await Client.query('UPDATE users SET suspended_at = NULL WHERE id = $1', [Decision.owner_id]);
+		await Client.query('UPDATE users SET suspended_at = NULL WHERE id = $1 AND deactivated_at IS NULL', [Decision.owner_id]);
 	}
 	return Decision;
 }
@@ -197,7 +197,7 @@ export async function Standing(Pool, UserId, Thresholds = DefaultThresholds) {
 
 const TargetNames = { video: 'video', comment: 'comment', user: 'account', message: 'message' };
 
-function DecisionText(Decision, Restrictions) {
+export function DecisionText(Decision, Restrictions = []) {
 	const Policy = PolicyNames[Decision.category];
 	const On = Decision.category === 'other' ? 'our Community Guidelines' : `our Community Guidelines on ${Policy}`;
 	const Parts = [];
@@ -251,8 +251,4 @@ export function ReadBanTicket(Ticket) {
 
 export async function ActiveBan(Pool, UserId) {
 	return (await Pool.query("SELECT d.*, a.status AS appeal_status FROM moderation_decisions d LEFT JOIN moderation_appeals a ON a.decision_id = d.id WHERE d.owner_id = $1 AND d.account_action = 'ban' AND d.reversed_at IS NULL ORDER BY d.id DESC LIMIT 1", [UserId])).rows[0] ?? null;
-}
-
-export function BanText(Decision) {
-	return DecisionText(Decision, []);
 }

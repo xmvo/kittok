@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, createHash, createPrivateKey, createPublicKey, diffieHellman, generateKeyPairSync, hkdfSync, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHash, createPrivateKey, createPublicKey, diffieHellman, generateKeyPairSync, hkdfSync, randomBytes, randomInt, scryptSync, timingSafeEqual } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { isIP } from 'node:net';
 import { join, resolve } from 'node:path';
@@ -21,7 +21,7 @@ export function IpHashKey(Env = process.env) {
 
 export function NormalizeIp(Value) {
 	const Ip = String(Value ?? '').trim().replace(/^::ffff:(?=\d+\.)/i, '');
-	if (isIP(Ip) === 4) return Ip.split('.').map(Part => String(Number(Part))).join('.');
+	if (isIP(Ip) === 4) return Ip;
 	if (isIP(Ip) === 6) return new URL(`http://[${Ip}]/`).hostname.slice(1, -1);
 	return null;
 }
@@ -34,12 +34,8 @@ const PublicFrom = Raw => createPublicKey({ key: Buffer.concat([Spki, Raw]), for
 const RawPublic = Key => (Key.type === 'public' ? Key : createPublicKey(Key)).export({ format: 'der', type: 'spki' }).subarray(Spki.length);
 const Derive = (Secret, Salt) => scryptSync(Secret, Salt, 32, { N: 1 << 15, r: 8, p: 1, maxmem: 64 * 1024 * 1024 });
 
-export const KeyCharacters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!@#$%^&*()-_=+[]{};:,.<>/?~';
-export function NewSecurityKey(Length = 128) {
-	let Out = '';
-	while (Out.length < Length) for (const Byte of randomBytes(Length)) if (Byte < 256 - (256 % KeyCharacters.length) && Out.length < Length) Out += KeyCharacters[Byte % KeyCharacters.length];
-	return Out;
-}
+const KeyCharacters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!@#$%^&*()-_=+[]{};:,.<>/?~';
+export const NewSecurityKey = (Length = 128) => Array.from({ length: Length }, () => KeyCharacters[randomInt(KeyCharacters.length)]).join('');
 export function ValidSecurityKey(Secret) {
 	return typeof Secret === 'string' && Secret.length >= 64 && Secret.length <= 512 && /\d/.test(Secret) && /[^A-Za-z0-9]/.test(Secret) && /[A-Za-z]/.test(Secret);
 }

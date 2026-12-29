@@ -41,9 +41,9 @@
 		accounts: 'M16 20v-1a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v1M9.5 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM21 20v-1a4 4 0 0 0-3-3.9M15.5 4.2a3.5 3.5 0 0 1 0 6.6',
 		content: 'M4 4h16v16H4zM8 4v16M16 4v16M4 9h4M4 15h4M16 9h4M16 15h4', log: 'M10 6h10M10 12h10M10 18h10M4 6l1.2 1.2L7.5 5M4 12l1.2 1.2L7.5 11M4 18l1.2 1.2L7.5 17',
 		policies: 'M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6l8-3zM9 12l2 2 4-4', instance: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4', invites: 'M3 7h18v3a2 2 0 0 0 0 4v3H3v-3a2 2 0 0 0 0-4V7zM14 7v10',
-		audit: 'M3.5 12a8.5 8.5 0 1 0 2.5-6M3 4v4h4M12 8v4l3 2', misc: 'M12 3l1.8 4.6L18.5 9l-4.7 1.4L12 15l-1.8-4.6L5.5 9l4.7-1.4L12 3zM18 15l.9 2.1L21 18l-2.1.9L18 21l-.9-2.1L15 18l2.1-.9L18 15zM5 15l.6 1.4L7 17l-1.4.6L5 19l-.6-1.4L3 17l1.4-.6L5 15z', search: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4', back: 'M19 12H5M11 6l-6 6 6 6',
-		theme: 'M12 3a9 9 0 1 0 0 18V3z', collapse: 'M4 4h16v16H4zM9 4v16', done: 'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0zM8 12l3 3 5-6', video: 'M5 4h14v16H5zM10 9l5 3-5 3V9z',
-		comment: 'M4 5h16v11H9l-5 4V5z', message: 'M21 3L10 14M21 3l-7 18-4-7-7-4 18-7z', user: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM5 20a7 7 0 0 1 14 0', open: 'M14 4h6v6M20 4l-9 9M18 14v6H4V6h6', back: 'M15 18l-6-6 6-6', keys: 'M3 6h18v12H3zM7 10h.01M11 10h.01M15 10h.01M7 14h10',
+		audit: 'M3.5 12a8.5 8.5 0 1 0 2.5-6M3 4v4h4M12 8v4l3 2', misc: 'M12 3l1.8 4.6L18.5 9l-4.7 1.4L12 15l-1.8-4.6L5.5 9l4.7-1.4L12 3zM18 15l.9 2.1L21 18l-2.1.9L18 21l-.9-2.1L15 18l2.1-.9L18 15zM5 15l.6 1.4L7 17l-1.4.6L5 19l-.6-1.4L3 17l1.4-.6L5 15z', search: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4',
+		done: 'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0zM8 12l3 3 5-6', video: 'M5 4h14v16H5zM10 9l5 3-5 3V9z',
+		comment: 'M4 5h16v11H9l-5 4V5z', message: 'M21 3L10 14M21 3l-7 18-4-7-7-4 18-7z', open: 'M14 4h6v6M20 4l-9 9M18 14v6H4V6h6', back: 'M15 18l-6-6 6-6', keys: 'M3 6h18v12H3zM7 10h.01M11 10h.01M15 10h.01M7 14h10',
 	};
 
 	let Counts = { tickets: 0, appeals: 0 };
@@ -111,7 +111,7 @@
 	const Short = (Text, Length = 120) => !Text ? '' : Text.length > Length ? Text.slice(0, Length - 1) + '…' : Text;
 
 	function Modal({ Title, Body, Confirm = 'Confirm', Danger = false, OnConfirm }) {
-		const Previous = document.activeElement?.closest('.ActionMenu')?.querySelector('[aria-haspopup]') ?? document.activeElement;
+		const Previous = document.activeElement;
 		const Close = () => { Shade.remove(); document.removeEventListener('keydown', Escape, true); if (Previous?.isConnected) Previous.focus(); };
 		const Escape = Event => {
 			if (Event.key === 'Escape') { Event.stopPropagation(); Close(); }
@@ -127,9 +127,9 @@
 		Layer.append(Shade); document.addEventListener('keydown', Escape, true);
 		(Shade.querySelector('input,textarea,select') ?? Action).focus();
 	}
-	function AskReason({ Title, Text, Confirm, Danger, Placeholder = 'Reason', OnConfirm }) {
-		const Field = El('textarea', { class: 'Text', placeholder: Placeholder, maxlength: 1000 });
-		Modal({ Title, Confirm, Danger, Body: [Text && El('p', { class: 'Muted', style: 'margin:0' }, Text), Field], OnConfirm: () => { if (!Field.value.trim()) throw new Error('Write a reason first.'); return OnConfirm(Field.value.trim()); } });
+	function AskReason({ Title, Text, Confirm, Danger, OnConfirm }) {
+		const Field = El('textarea', { class: 'Text', placeholder: 'Reason', maxlength: 1000 });
+		Modal({ Title, Confirm, Danger, Body: [Text && El('p', { class: 'Muted' }, Text), Field], OnConfirm: () => { if (!Field.value.trim()) throw new Error('Write a reason first.'); return OnConfirm(Field.value.trim()); } });
 	}
 
 	function NoticeText({ type, category, content_action: Content, account_action: Account, restrictions }) {
@@ -152,22 +152,22 @@
 		const State = Banned ? 'banned' : Standing?.state ?? 'good';
 		return Chip([El('span', { class: 'Dot' }), { good: 'Good standing', at_risk: 'At risk', restricted: 'Restricted', banned: 'Banned' }[State]], { good: 'Good', at_risk: 'Warn', restricted: 'Warn', banned: 'Bad' }[State]);
 	}
-	function Meters(Standing, Highlight = {}) {
+	function Meters(Standing) {
 		const Rows = [];
-		const Add = (Label, Count, Max, Hot) => {
+		const Add = (Label, Count, Max) => {
 			const Ratio = Math.min(1, Count / Max);
-			Rows.push(El('div', { class: 'Bar', title: `${Count} of ${Max} strikes` }, El('span', { class: 'Clip' }, Label), El('div', { class: 'Track' }, El('div', { class: `Fill ${Ratio >= 0.75 ? 'Bad' : Ratio >= 0.5 ? 'Warn' : 'Cyan'}`, style: `width:${Math.max(Count ? 6 : 0, Ratio * 100)}%;${Hot ? 'box-shadow:0 0 0 1px var(--text)' : ''}` })), El('span', { class: 'Num Faint' }, `${Count}/${Max}`)));
+			Rows.push(El('div', { class: 'Bar', title: `${Count} of ${Max} strikes` }, El('span', { class: 'Clip' }, Label), El('div', { class: 'Track' }, El('div', { class: `Fill ${Ratio >= 0.75 ? 'Bad' : Ratio >= 0.5 ? 'Warn' : 'Cyan'}`, style: `width:${Math.max(Count ? 6 : 0, Ratio * 100)}%` })), El('span', { class: 'Num Faint' }, `${Count}/${Max}`)));
 		};
 		const T = Standing.thresholds, S = Standing.strikes;
-		Add('Account total', S.total, T.total, Highlight.total);
-		for (const Area of new Set([...Object.keys(S.feature), ...(Highlight.feature ? [Highlight.feature] : [])])) Add(Areas[Area] ?? Area, S.feature[Area] ?? 0, T.feature, Highlight.feature === Area);
-		for (const Policy of new Set([...Object.keys(S.policy), ...(Highlight.policy ? [Highlight.policy] : [])])) Add(PolicyLabel(Policy), S.policy[Policy] ?? 0, T.policy[Policy] ?? T.feature, Highlight.policy === Policy);
+		Add('Account total', S.total, T.total);
+		for (const [Area, Count] of Object.entries(S.feature)) Add(Areas[Area] ?? Area, Count, T.feature);
+		for (const [Policy, Count] of Object.entries(S.policy)) Add(PolicyLabel(Policy), Count, T.policy[Policy] ?? T.feature);
 		return El('div', { class: 'Bars' }, Rows);
 	}
 	function Restrictions(Standing, OnChange) {
 		if (!Standing.restrictions.length) return El('p', { class: 'Faint', style: 'margin:0' }, 'No active restrictions.');
 		return El('div', { class: 'Limits' }, Standing.restrictions.map(Row => El('div', { class: 'Limit On' }, El('span', { class: 'Grow' }, FeatureLabel(Row.feature)), El('span', { class: 'Faint Num' }, Row.expires_at ? Left(Row.expires_at) : 'Until lifted'),
-			OnChange && Btn('Lift', () => Modal({ Title: `Lift ${FeatureLabel(Row.feature).toLowerCase()} restriction?`, Body: El('p', { class: 'Muted', style: 'margin:0' }, 'The account can use this feature again right away.'), Confirm: 'Lift', OnConfirm: async () => { await Api(`restrictions/${Row.id}/lift`, {}); Toast('Restriction lifted'); OnChange(); } }), 'Small'))));
+			OnChange && Btn('Lift', () => Modal({ Title: `Lift ${FeatureLabel(Row.feature).toLowerCase()} restriction?`, Body: El('p', { class: 'Muted' }, 'The account can use this feature again right away.'), Confirm: 'Lift', OnConfirm: async () => { await Api(`restrictions/${Row.id}/lift`, {}); Toast('Restriction lifted'); OnChange(); } }), 'Small'))));
 	}
 	function Timeline(Decisions, OnChange) {
 		if (!Decisions.length) return El('p', { class: 'Faint', style: 'margin:0' }, 'No enforcement history.');
@@ -196,7 +196,7 @@
 			const Body = { reason: Form.reason.trim() };
 			if (Violation) Object.assign(Body, { category: Form.category, content_action: Form.content_action, account_action: Form.account_action, severe: Form.severe, restrictions: Object.entries(Form.restrictions).map(([Feature, Hours]) => ({ feature: Feature, hours: Hours })) });
 			try {
-				const Result = Ticket ? await Api(`reports/${Ticket.report}/decide`, { verdict: Violation ? 'violation' : 'no_violation', ...Body }) : await Api('enforce', { target_type: Type, target_id: Ticket?.id ?? Owner.target, ...Body });
+				const Result = Ticket ? await Api(`reports/${Ticket.report}/decide`, { verdict: Violation ? 'violation' : 'no_violation', ...Body }) : await Api('enforce', { target_type: Type, target_id: Owner.target, ...Body });
 				Toast(Result.autoBan ? 'Decision recorded. The account reached a strike limit and was banned.' : Violation ? 'Decision recorded' : 'Ticket closed with no violation');
 				OnDone(Result);
 			} catch (Error) { Fail(Error); }
@@ -235,15 +235,12 @@
 						}))),
 					],
 					Form.verdict && El('div', { class: 'Step' }, El('span', { class: 'StepTitle' }, Violation ? 'Reason shown to the account' : 'Resolution note'),
-						El('textarea', { class: 'Text', maxlength: 1000, placeholder: Violation ? 'What did they do? They see this in their account status.' : 'Why does this not violate a policy?', value: Form.reason, oninput: Event => { Form.reason = Event.target.value; Preview(); } }),
+						El('textarea', { class: 'Text', maxlength: 1000, placeholder: Violation ? 'What did they do? They see this in their account status.' : 'Why does this not violate a policy?', value: Form.reason, oninput: Event => { Form.reason = Event.target.value; } }),
 						Violation && Form.category && El('div', { class: 'Templates' }, Templates[Form.category].map(Text => El('button', { type: 'button', class: 'Template', onclick: () => { Form.reason = Text; Draw(); } }, Text)))),
 					Violation && Form.category && El('div', { class: 'Preview' }, El('span', { class: 'Faint' }, Icon('comment', 13), 'Account updates notice'), El('p', { class: 'Notice' }))),
 				El('div', { class: 'Foot' }, OnSkip && Btn(['Skip', El('kbd', {}, 'S')], OnSkip, 'Ghost'), El('span', { class: 'Grow' }), Btn([Violation ? 'Enforce' : Form.verdict ? 'Close ticket' : 'Submit', El('kbd', { style: 'color:inherit;background:transparent;border-color:rgba(255,255,255,.4)' }, '⌘↵')], Submit, 'Primary', { disabled: !Form.verdict })));
-			Preview();
-			function Preview() {
-				const Target = Node.querySelector('.Notice');
-				if (Target) Target.textContent = NoticeText({ type: Type, category: Form.category, content_action: Form.content_action, account_action: Effective(), restrictions: Restrictions });
-			}
+			const Target = Node.querySelector('.Notice');
+			if (Target) Target.textContent = NoticeText({ type: Type, category: Form.category, content_action: Form.content_action, account_action: Effective(), restrictions: Restrictions });
 		}
 		Draw();
 		Node.Keys = {
@@ -341,7 +338,7 @@
 	}
 	function SetTitle(Parts) {
 		Fill(Title, ...Parts.flatMap((Part, Index) => [Index ? El('span', { class: 'Crumb' }, ' / ') : null, Index < Parts.length - 1 && Array.isArray(Part) ? El('span', { class: 'Crumb' }, Link(Part[1], {}, Part[0])) : Array.isArray(Part) ? Part[0] : Part]));
-		document.title = `${(Array.isArray(Parts.at(-1)) ? Parts.at(-1)[0] : Parts.at(-1))} · Admin · ${Boot.name}`;
+		document.title = `${Parts.at(-1)} · Admin · ${Boot.name}`;
 	}
 	async function Lookup(Query) {
 		if (!Query) return;
@@ -462,8 +459,8 @@
 		const Reasons = {}; for (const Report of Data.reports.filter(Row => Row.status === 'open')) Reasons[Report.category] = (Reasons[Report.category] ?? 0) + 1;
 		const MaxReason = Math.max(1, ...Object.values(Reasons));
 		const Refresh = () => Navigate(location.pathname, true);
-		const Decision = Data.open.length && Owner ? DecisionPanel({ Type, Standing: Owner.standing, Owner, Ticket: { report: Data.open.at(-1), id: Id, top: Ticket?.top }, OnDone: GoNext, OnSkip: Next ? GoNext : null })
-			: El('div', { class: 'Panel Decide' }, El('div', { class: 'PanelHead' }, 'Decision'), El('div', { class: 'Scroll' }, El('p', { class: 'Muted', style: 'margin:0' }, 'No open reports on this item.'), Owner && Btn('Take action anyway', () => EnforceDrawer({ Type, Target: Id, Owner, Title: `Act on this ${TargetNoun[Type]}`, OnDone: Refresh }), 'Wide')));
+		const Decision = Data.open.length && Owner ? DecisionPanel({ Type, Standing: Owner.standing, Owner, Ticket: { report: Data.open.at(-1), top: Ticket?.top }, OnDone: GoNext, OnSkip: Next ? GoNext : null })
+			: El('div', { class: 'Panel Decide' }, El('div', { class: 'PanelHead' }, 'Decision'), El('div', { class: 'Scroll' }, El('p', { class: 'Muted' }, 'No open reports on this item.'), Owner && Btn('Take action anyway', () => EnforceDrawer({ Type, Target: Id, Owner, Title: `Act on this ${TargetNoun[Type]}`, OnDone: Refresh }), 'Wide')));
 		PageKeys = Decision.Keys ?? {};
 		Fill(Body, El('div', { class: 'Page', style: 'max-width:1440px' }, El('div', { class: 'Review' },
 			El('div', { class: 'Stage' }, Stage, Data.decisions.length ? El('div', { class: 'Panel', style: 'margin-top:14px' }, El('div', { class: 'PanelHead' }, 'Decisions on this content'), El('div', { class: 'PanelBody' }, Timeline(Data.decisions, Refresh))) : null),
@@ -483,7 +480,7 @@
 		const Status = ['pending', 'restored', 'upheld'].includes(Params.get('status')) ? Params.get('status') : 'pending';
 		SetTitle(['Appeals']);
 		const [Data] = await Promise.all([Api(`appeals?status=${Status}`), RefreshCounts()]);
-		let Selected = Data.appeals.findIndex(Row => Row.id === Params.get('id')); if (Selected < 0) Selected = 0;
+		let Selected = 0;
 		const Detail = El('div');
 		const Items = Data.appeals.map((Row, Index) => El('button', { type: 'button', class: `ListItem${Index === Selected ? ' Selected' : ''}`, onclick: () => Show(Index) },
 			El('img', { class: 'Avatar', src: Row.avatar, alt: '' }), El('div', { class: 'Grow' }, El('div', { class: 'Row' }, El('b', { class: 'Clip Grow' }, `@${Row.username}`), El('span', { class: 'Faint Num' }, Ago(Row.created_at))),
@@ -497,7 +494,7 @@
 			const Snapshot = Row.snapshot ?? {};
 			const Decide = Outcome => AskReason({ Title: Outcome === 'restored' ? 'Restore and reverse the decision?' : 'Uphold the decision?', Text: Outcome === 'restored' ? 'The strike, restrictions, and any ban from it are removed. The account is notified.' : 'The decision stays. The account is notified that the appeal was reviewed.', Confirm: Outcome === 'restored' ? 'Restore' : 'Uphold', Danger: false,
 				OnConfirm: async Reason => { await Api(`appeals/${Row.id}/review`, { outcome: Outcome, reason: Reason }); Toast(Outcome === 'restored' ? 'Appeal restored' : 'Appeal upheld'); Navigate(`/admin/appeals?status=${Status}`, true); } });
-			PageKeys = Status === 'pending' ? { u: () => Decide('upheld'), r: () => Decide('restored'), j: () => Show(Math.min(Items.length - 1, Selected + 1)), k: () => Show(Math.max(0, Selected - 1)) } : { j: () => Show(Math.min(Items.length - 1, Selected + 1)), k: () => Show(Math.max(0, Selected - 1)) };
+			PageKeys = { j: () => Show(Math.min(Items.length - 1, Selected + 1)), k: () => Show(Math.max(0, Selected - 1)), ...(Status === 'pending' && { u: () => Decide('upheld'), r: () => Decide('restored') }) };
 			Fill(Detail, El('div', { class: 'Stack' },
 				El('div', { class: 'Compare' },
 					El('div', { class: 'Panel' }, El('div', { class: 'PanelHead' }, 'Original decision', El('span', { class: 'Faint' }, Ago(Row.decided_at) + ' ago')), El('div', { class: 'PanelBody Stack' },
@@ -579,30 +576,27 @@
 		const AskKey = () => {
 			const Input = El('input', { class: 'Input Mono', type: 'password', autocomplete: 'off', spellcheck: 'false', placeholder: 'Security key', 'aria-label': 'Security key' });
 			Modal({ Title: 'Show IPs', Confirm: 'Show', Body: [El('p', { class: 'Muted', style: 'margin:0 0 10px' }, 'Enter the instance security key. Only people who allowed it have an IP to show.'), Input], OnConfirm: () => Reveal(Input.value) });
-			setTimeout(() => Input.focus(), 0);
 		};
 		const OptedOut = U.ip_consent === false;
 		const IpButton = OptedOut ? null : !Boot.ipKey ? Btn('Show IPs', null, 'Small', { disabled: true, title: 'Set up a security key on the server with npm run ip-key' })
 			: Opened ? null : Btn('Show IPs', () => IpKey ? Reveal(IpKey).catch(() => { IpKey = ''; AskKey(); }) : AskKey(), 'Small');
 		const IpCell = (Kind, Row) => {
 			if (!Row?.ip) return El('span', { class: 'Faint' }, 'Unknown');
-			if (Row.ip === 'hidden') return El('span', { class: 'Faint' }, OptedOut ? 'User has opted out from their ip being visible' : U.ip_consent === true ? 'Recorded before they allowed it' : U.ip_consent === null ? 'Hasn’t answered yet' : 'Hidden');
+			if (Row.ip === 'hidden') return El('span', { class: 'Faint' }, OptedOut ? Errors.OptedOut : U.ip_consent === true ? 'Recorded before they allowed it' : U.ip_consent === null ? 'Hasn’t answered yet' : 'Hidden');
 			const Shown = Opened?.[Kind]?.[Row.id];
 			return El('button', { type: 'button', class: 'Mono IpBlur', disabled: !Shown, title: Shown ? 'Click to show' : 'Locked', onclick: Event => Event.currentTarget.classList.toggle('Shown') }, Shown ?? '000.000.000.000');
 		};
 		const Actions = U.self ? [] : [
-			U.role !== 'admin' && !U.deactivated_at && (U.suspended_at ? Btn('Unban', () => AskReason({ Title: `Unban @${U.username}?`, Text: 'Reverses every active ban on the account.', Confirm: 'Unban', OnConfirm: async Reason => { await Api(`users/${U.id}/unsuspend`, { reason: Reason }); Toast('Account unbanned'); Refresh(); } }))
-				: null),
-			Btn(U.role === 'admin' ? 'Remove admin' : 'Make admin', () => Modal({ Title: U.role === 'admin' ? `Remove admin from @${U.username}?` : `Make @${U.username} an admin?`, Body: El('p', { class: 'Muted', style: 'margin:0' }, U.role === 'admin' ? 'They lose access to this console.' : 'They get full access to this console and instance settings.'), OnConfirm: async () => { await Api(`users/${U.id}/role`, { role: U.role === 'admin' ? 'member' : 'admin' }); Toast('Role updated'); Refresh(); } })),
-			Btn('Delete', () => { const Confirm = El('input', { class: 'Input', placeholder: U.username }); Modal({ Title: `Delete @${U.username}?`, Danger: true, Confirm: 'Delete forever', Body: [El('p', { class: 'Muted', style: 'margin:0' }, 'Deletes the account, its videos and files, and its avatar. This can’t be undone. Type the username to confirm.'), Confirm], OnConfirm: async () => { await Api(`users/${U.id}/delete`, { confirm: Confirm.value }); Toast('Account deleted'); Navigate('/admin/accounts'); } }); }, 'Ghost Danger'),
+			U.role !== 'admin' && !U.deactivated_at && U.suspended_at && Btn('Unban', () => AskReason({ Title: `Unban @${U.username}?`, Text: 'Reverses every active ban on the account.', Confirm: 'Unban', OnConfirm: async Reason => { await Api(`users/${U.id}/unsuspend`, { reason: Reason }); Toast('Account unbanned'); Refresh(); } })),
+			Btn(U.role === 'admin' ? 'Remove admin' : 'Make admin', () => Modal({ Title: U.role === 'admin' ? `Remove admin from @${U.username}?` : `Make @${U.username} an admin?`, Body: El('p', { class: 'Muted' }, U.role === 'admin' ? 'They lose access to this console.' : 'They get full access to this console and instance settings.'), OnConfirm: async () => { await Api(`users/${U.id}/role`, { role: U.role === 'admin' ? 'member' : 'admin' }); Toast('Role updated'); Refresh(); } })),
+			Btn('Delete', () => { const Confirm = El('input', { class: 'Input', placeholder: U.username }); Modal({ Title: `Delete @${U.username}?`, Danger: true, Confirm: 'Delete forever', Body: [El('p', { class: 'Muted' }, 'Deletes the account, its videos and files, and its avatar. This can’t be undone. Type the username to confirm.'), Confirm], OnConfirm: async () => { await Api(`users/${U.id}/delete`, { confirm: Confirm.value }); Toast('Account deleted'); Navigate('/admin/accounts'); } }); }, 'Ghost Danger'),
 		];
 		Actions.unshift(Btn(U.verified ? 'Remove verification' : 'Verify account', () => Modal({
 			Title: U.verified ? `Remove verification from @${U.username}?` : `Verify @${U.username}?`,
-			Body: El('p', { class: 'Muted', style: 'margin:0' }, U.verified ? 'Removes the verified badge from this account.' : 'Adds the verified badge to this account on this instance.'),
+			Body: El('p', { class: 'Muted' }, U.verified ? 'Removes the verified badge from this account.' : 'Adds the verified badge to this account on this instance.'),
 			Confirm: U.verified ? 'Remove verification' : 'Verify account',
 			OnConfirm: async () => { await Api(`users/${U.id}/verification`, { verified: !U.verified }); Toast(U.verified ? 'Verification removed' : 'Account verified'); Refresh(); },
 		})));
-		const ProfileLink = El('a', { href: '/@' + U.username, target: '_blank', rel: 'noopener', class: 'Btn' }, 'View profile');
 		const Panels = {
 			enforcement: () => El('div', { class: 'Columns' },
 				El('div', { class: 'Stack' }, El('div', { class: 'Panel' }, El('div', { class: 'PanelHead' }, 'Strikes', El('span', { class: 'Faint' }, `Expire after ${Data.standing.thresholds.strikeDays} days`)), El('div', { class: 'PanelBody' }, Meters(Data.standing))),
@@ -612,7 +606,7 @@
 				El('div', { class: 'Panel' }, El('div', { class: 'PanelHead' }, 'Videos', El('span', { class: 'Faint' }, Data.videos.length)), El('div', { class: 'PanelBody' }, Data.videos.length ? El('div', { class: 'Grid' }, Data.videos.map(Video => VideoCard(Video, Owner, Refresh))) : El('p', { class: 'Faint', style: 'margin:0' }, 'No videos.'))),
 				El('div', { class: 'Panel' }, El('div', { class: 'PanelHead' }, 'Comments', El('span', { class: 'Faint' }, Data.comments.length)), Data.comments.length ? El('table', { class: 'Table' }, El('tbody', {}, Data.comments.map(Comment => CommentRow(Comment, Owner, Refresh)))) : El('div', { class: 'PanelBody Faint' }, 'No comments.'))),
 			reports: () => El('div', { class: 'Columns' }, [['Reports against this account', Data.reportsAgainst], ['Reports this account filed', Data.reportsFiled]].map(([Heading, Rows]) => El('div', { class: 'Panel' }, El('div', { class: 'PanelHead' }, Heading, El('span', { class: 'Faint' }, Rows.length)),
-				Rows.length ? El('table', { class: 'Table' }, El('tbody', {}, Rows.map(Report => El('tr', { onclick: () => Report.target_type === 'user' ? Navigate(`/admin/review/user/${Report.target_id}`) : Navigate(`/admin/review/${Report.target_type}/${Report.target_id}`) },
+				Rows.length ? El('table', { class: 'Table' }, El('tbody', {}, Rows.map(Report => El('tr', { onclick: () => Navigate(`/admin/review/${Report.target_type}/${Report.target_id}`) },
 					El('td', {}, Chip(PolicyLabel(Report.category))), El('td', { class: 'Grow' }, El('div', { class: 'Faint', style: 'font-size:11px' }, Report.target_type), El('div', { class: 'Clip', style: 'max-width:260px' }, Report.description || Report.comment_body || Report.message_text || Report.video_description || '')),
 					El('td', {}, Chip(Report.status, Report.status === 'open' ? 'Brand' : '')), El('td', { class: 'Faint Num' }, Ago(Report.created_at)))))) : El('div', { class: 'PanelBody Faint' }, 'None.')))),
 			security: () => El('div', { class: 'Columns' },
@@ -620,7 +614,7 @@
 					El('div', { class: 'Panel' }, El('div', { class: 'PanelHead' }, 'Sign-up', El('span', { class: 'Grow' }), IpButton), El('div', { class: 'PanelBody' }, El('dl', { class: 'Kv', style: 'margin:0' },
 						El('dt', {}, 'Joined'), El('dd', {}, When(U.created_at)), El('dt', {}, 'Sign-up IP'), El('dd', {}, IpCell('events', Data.signup)), El('dt', {}, 'Countries'), El('dd', {}, Data.seen.countries.join(', ') || 'Unknown'),
 						El('dt', {}, 'Languages'), El('dd', {}, Data.seen.languages.join(', ') || 'Unknown'), El('dt', {}, 'Distinct IPs'), El('dd', { class: 'Num' }, Data.seen.ips)))),
-					El('div', { class: 'Panel' }, El('div', { class: 'PanelHead' }, 'Active sessions', El('span', { class: 'Grow' }), !U.self && Data.sessions.length ? Btn('Sign out everywhere', () => Modal({ Title: 'Sign out every session?', Body: El('p', { class: 'Muted', style: 'margin:0' }, 'Every device has to sign in again.'), Danger: true, Confirm: 'Sign out', OnConfirm: async () => { await Api(`users/${U.id}/sessions/revoke`, { session: 'all' }); Toast('Signed out everywhere'); Refresh(); } }), 'Small') : null),
+					El('div', { class: 'Panel' }, El('div', { class: 'PanelHead' }, 'Active sessions', El('span', { class: 'Grow' }), !U.self && Data.sessions.length ? Btn('Sign out everywhere', () => Modal({ Title: 'Sign out every session?', Body: El('p', { class: 'Muted' }, 'Every device has to sign in again.'), Danger: true, Confirm: 'Sign out', OnConfirm: async () => { await Api(`users/${U.id}/sessions/revoke`, { session: 'all' }); Toast('Signed out everywhere'); Refresh(); } }), 'Small') : null),
 						Data.sessions.length ? El('table', { class: 'Table' }, El('tbody', {}, Data.sessions.map(Session => El('tr', { style: 'cursor:default' }, El('td', {}, El('div', {}, IpCell('sessions', Session)), El('div', { class: 'Faint Clip', style: 'max-width:260px;font-size:11px' }, Session.user_agent ?? '')),
 							El('td', { class: 'Faint Num' }, `Seen ${Ago(Session.last_seen_at)}`), El('td', {}, !U.self && Btn('Revoke', async () => { try { await Api(`users/${U.id}/sessions/revoke`, { session: Session.id }); Toast('Session revoked'); Refresh(); } catch (Error) { Fail(Error); } }, 'Small Ghost')))))) : El('div', { class: 'PanelBody Faint' }, 'No active sessions.')),
 					El('div', { class: 'Panel' }, El('div', { class: 'PanelHead' }, 'Accounts sharing an IP', El('span', { class: 'Faint' }, Data.related.length)), Data.related.length ? El('table', { class: 'Table' }, El('tbody', {}, Data.related.map(Row => El('tr', { onclick: () => Navigate(`/admin/accounts/${Row.id}`) }, El('td', {}, El('div', { class: 'Row' }, El('img', { class: 'Avatar', src: Row.avatar, alt: '' }), `@${Row.username}`)), El('td', { class: 'Faint' }, `${Row.shared} shared IP${Row.shared === 1 ? '' : 's'}`), El('td', {}, Row.suspended_at ? Chip('Banned', 'Bad') : null))))) : El('div', { class: 'PanelBody Faint' }, 'None.'))),
@@ -632,7 +626,7 @@
 				El('div', { class: 'Grow' }, El('div', { class: 'Row' }, El('h2', {}, U.display_name), U.verified && VerifiedCheck(), AccountBadges(U), StandingChip(Data.standing, U.suspended_at && !U.deactivated_at), U.deactivated_at && Chip(U.delete_after ? `Deleting ${new Date(U.delete_after).toLocaleDateString()}` : 'Deactivated', 'Warn'), U.role === 'admin' && Chip('Admin', 'Info')),
 					El('div', { class: 'Muted' }, `@${U.username}`), El('div', { class: 'Facts' }, El('span', { class: 'Mono' }, U.id), El('span', {}, `Joined ${new Date(U.created_at).toLocaleDateString()}`), El('span', {}, `${U.stats.followerCount} followers`), El('span', {}, `${U.stats.videoCount} videos`), El('span', {}, `${U.stats.heartCount} likes`)),
 					U.bio && El('p', { style: 'margin:8px 0 0;overflow-wrap:anywhere' }, U.bio)),
-				El('div', { class: 'ProfileActions' }, Btn('Take action', () => EnforceDrawer({ Type: 'user', Target: U.id, Owner, Title: `Act on @${U.username}`, OnDone: Refresh, Moderate: !U.self && U.role !== 'admin', Extra: Actions }), 'Primary'), ProfileLink)),
+				El('div', { class: 'ProfileActions' }, Btn('Take action', () => EnforceDrawer({ Type: 'user', Target: U.id, Owner, Title: `Act on @${U.username}`, OnDone: Refresh, Moderate: !U.self && U.role !== 'admin', Extra: Actions }), 'Primary'), El('a', { href: '/@' + U.username, target: '_blank', rel: 'noopener', class: 'Btn' }, 'View profile'))),
 			El('div', { class: 'Tabs' }, [['enforcement', 'Enforcement'], ['content', 'Content'], ['reports', 'Reports'], ['security', 'Security']].map(([Key, Label]) => Link(`/admin/accounts/${U.id}?tab=${Key}`, { class: `Tab${Tab === Key ? ' Active' : ''}` }, Label))),
 			Panels[Tab]()));
 	}
@@ -640,12 +634,12 @@
 	function VideoCard(Video, Owner, Refresh) {
 		return El('div', { class: 'Card' }, El('img', { src: Video.cover, alt: '', loading: 'lazy' }), El('div', { class: 'Tags' }, Video.removed && Chip('Removed', 'Bad')),
 			El('div', { class: 'Meta' }, El('div', { class: 'Clamp' }, Video.description || El('span', { class: 'Faint' }, 'No caption')), El('div', { class: 'Faint Num', style: 'margin-top:4px;font-size:11px' }, `${Video.views} views · ${Video.likes} likes · ${Ago(Video.created_at)}`)),
-			El('div', { class: 'Actions' }, Link(`/admin/review/video/${Video.id}`, { class: 'Btn Small' }, 'Review'), Owner && Btn('Act', () => EnforceDrawer({ Type: 'video', Target: Video.id, Owner, Title: 'Act on this video', OnDone: Refresh }), 'Small'),
-				Btn('Delete', () => Modal({ Title: 'Delete this video?', Danger: true, Confirm: 'Delete', Body: El('p', { class: 'Muted', style: 'margin:0' }, 'Deletes the video and its files without a moderation record. Prefer Act → Remove so the account is told why.'), OnConfirm: async () => { await Api(`videos/${Video.id}/delete`, {}); Toast('Video deleted'); Refresh(); } }), 'Small Ghost Danger')));
+			El('div', { class: 'Actions' }, Link(`/admin/review/video/${Video.id}`, { class: 'Btn Small' }, 'Review'), Btn('Act', () => EnforceDrawer({ Type: 'video', Target: Video.id, Owner, Title: 'Act on this video', OnDone: Refresh }), 'Small'),
+				Btn('Delete', () => Modal({ Title: 'Delete this video?', Danger: true, Confirm: 'Delete', Body: El('p', { class: 'Muted' }, 'Deletes the video and its files without a moderation record. Prefer Act → Remove so the account is told why.'), OnConfirm: async () => { await Api(`videos/${Video.id}/delete`, {}); Toast('Video deleted'); Refresh(); } }), 'Small Ghost Danger')));
 	}
 	function CommentRow(Comment, Owner, Refresh) {
 		return El('tr', { style: 'cursor:default' }, El('td', { style: 'width:100%' }, El('div', { class: 'Faint', style: 'font-size:11px' }, `On @${Comment.video_author}'s video · ${Ago(Comment.created_at)}`), El('div', { style: 'overflow-wrap:anywhere' }, Comment.body)),
-			El('td', {}, El('div', { class: 'Row', style: 'gap:6px' }, Link(`/admin/review/comment/${Comment.id}`, { class: 'Btn Small' }, 'Review'), Owner && Btn('Act', () => EnforceDrawer({ Type: 'comment', Target: Comment.id, Owner, Title: 'Act on this comment', OnDone: Refresh }), 'Small'))));
+			El('td', {}, El('div', { class: 'Row', style: 'gap:6px' }, Link(`/admin/review/comment/${Comment.id}`, { class: 'Btn Small' }, 'Review'), Btn('Act', () => EnforceDrawer({ Type: 'comment', Target: Comment.id, Owner, Title: 'Act on this comment', OnDone: Refresh }), 'Small'))));
 	}
 
 	async function ContentPage(Params) {
@@ -750,7 +744,7 @@
 				return El('label', { class: 'ToggleRow' }, El('span', { class: 'Switch' }, Input, El('span')), El('span', { class: 'Stack', style: 'gap:2px' }, El('span', {}, Label), El('span', { class: 'Faint', style: 'font-size:12px' }, Hint)));
 			})))),
 			El('div', { class: 'Panel' }, El('div', { class: 'PanelHead' }, 'Discord collectibles', Summary), El('div', { class: 'PanelBody Form' },
-				El('p', { class: 'Muted', style: 'margin:0' }, 'Avatar decorations and nameplates come from Discord’s collectibles catalog (the JSON from discord.com/api/v9/collectibles-categories while signed in). Importing again replaces the list.'),
+				El('p', { class: 'Muted' }, 'Avatar decorations and nameplates come from Discord’s collectibles catalog (the JSON from discord.com/api/v9/collectibles-categories while signed in). Importing again replaces the list.'),
 				El('div', { class: 'Row', style: 'gap:8px;flex-wrap:wrap' }, Picker, Btn('Upload catalog', () => Picker.click()), Address, Btn('Import from URL', () => Import({ url: Address.value.trim() }), 'Primary'))))));
 	}
 
@@ -765,7 +759,7 @@
 				Btn('Create invite', async () => { try { const Invite = await Api('invites', { uses: Number(Uses.value), days: Number(Days.value) }); Fill(Created, El('div', { class: 'Hint Info', style: 'margin-top:12px' }, 'Copy this now. It is shown once. Code: ', El('span', { class: 'Mono', style: 'user-select:all;color:var(--text)' }, Invite.code), El('br'), 'Sign-up link: ', El('span', { class: 'Mono', style: 'user-select:all;color:var(--text);overflow-wrap:anywhere' }, `${location.origin}/signup?invite=${Invite.code}`))); } catch (Error) { Fail(Error); } }, 'Primary')), El('div', { style: 'padding:0 14px 14px' }, Created)),
 			El('div', { class: 'Panel', style: 'overflow-x:auto' }, El('div', { class: 'PanelHead' }, 'Open invites', El('span', { class: 'Faint' }, Data.invites.length)), Data.invites.length ? El('table', { class: 'Table' }, El('thead', {}, El('tr', {}, ['Invite', 'Created by', 'Used', 'Expires', ''].map(Head => El('th', {}, Head)))), El('tbody', {}, Data.invites.map(Invite => El('tr', { style: 'cursor:default' },
 				El('td', { class: 'Mono' }, Invite.id.slice(0, 12)), El('td', {}, `@${Invite.username}`), El('td', { class: 'Num' }, `${Invite.uses} of ${Invite.max_uses}`), El('td', { class: 'Faint' }, new Date(Invite.expires_at).toLocaleDateString()),
-				El('td', {}, Btn('Revoke', () => Modal({ Title: 'Revoke this invite?', Danger: true, Confirm: 'Revoke', Body: El('p', { class: 'Muted', style: 'margin:0' }, 'Nobody can sign up with it anymore.'), OnConfirm: async () => { await Api(`invites/${Invite.id}/delete`, {}); Toast('Invite revoked'); Navigate(location.pathname, true); } }), 'Small Ghost Danger'))))))
+				El('td', {}, Btn('Revoke', () => Modal({ Title: 'Revoke this invite?', Danger: true, Confirm: 'Revoke', Body: El('p', { class: 'Muted' }, 'Nobody can sign up with it anymore.'), OnConfirm: async () => { await Api(`invites/${Invite.id}/delete`, {}); Toast('Invite revoked'); Navigate(location.pathname, true); } }), 'Small Ghost Danger'))))))
 				: El('div', { class: 'PanelBody Faint' }, 'No open invites.'))));
 	}
 

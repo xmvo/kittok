@@ -47,7 +47,6 @@ export function BadgeSvg(Id) {
 	const Flag = PrideFlags.find(Entry => Entry[0] === Id);
 	const Award = CommunityBadges.find(Entry => Entry[0] === Id);
 	if (!Flag && !Award) throw new HttpError(404, 'BadgeNotFound');
-	const Content = Flag ? `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 30 20"><title>${Flag[1]}</title>${Flag[2].map((Color, Index, All) => `<rect y="${20 * Index / All.length}" width="30" height="${20 / All.length + 0.01}" fill="${Color}"/>`).join('')}${Id === 'demisexual' ? '<path d="M0 0 14 10 0 20Z" fill="#000"/>' : Id === 'intersex' ? '<circle cx="15" cy="10" r="5" fill="none" stroke="#7902AA" stroke-width="2"/>' : ''}</svg>`
+	return Flag ? `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 30 20"><title>${Flag[1]}</title>${Flag[2].map((Color, Index, All) => `<rect y="${20 * Index / All.length}" width="30" height="${20 / All.length + 0.01}" fill="${Color}"/>`).join('')}${Id === 'demisexual' ? '<path d="M0 0 14 10 0 20Z" fill="#000"/>' : Id === 'intersex' ? '<circle cx="15" cy="10" r="5" fill="none" stroke="#7902AA" stroke-width="2"/>' : ''}</svg>`
 		: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><title>${Award[1]}</title><path d="${Award[3]}" fill="${Id === 'contributor' ? 'none' : Award[2]}" stroke="${Award[2]}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
-	return Content;
 }

@@ -24,8 +24,8 @@ export function PostSettings(Visibility, Comments) {
 	return { visibility: Visibility, comment_permission: Comments };
 }
 
-async function LockPair(Client, A, B) {
-	await Client.query('SELECT id FROM users WHERE id = ANY($1::bigint[]) ORDER BY id FOR NO KEY UPDATE', [[A, B]]);
+export async function LockPair(Client, A, B) {
+	return Client.query('SELECT id FROM users WHERE id = ANY($1::bigint[]) ORDER BY id FOR NO KEY UPDATE', [[A, B]]);
 }
 
 export async function SetFollow(Pool, Viewer, Target, On) {

@@ -61,7 +61,7 @@
 		const Holder = document.createElement('div'); Holder.setAttribute('data-kittok-download-row', ''); Holder.className = 'KittokDownloadRow';
 		Row.after(Holder);
 		const Item = await Downloadable(Row);
-		if (!Item) { Holder.remove(); return; }
+		if (!Item) { Holder.style.display = 'none'; return; }
 		const Node = Copy.cloneNode(true);
 		Node.setAttribute('data-e2e', 'share-kittok-download');
 		const Glyph = Node.querySelector('[tabindex]')?.firstElementChild, Label = Node.querySelector('p');

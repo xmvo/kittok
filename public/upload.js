@@ -15,14 +15,12 @@
 		Status.textContent = ''; if (Posted) Posted.hidden = true;
 	}
 	Input.addEventListener('change', () => SetFile(Input.files[0]));
-	if (Zone) {
-		Zone.addEventListener('keydown', Event => { if (['Enter', ' '].includes(Event.key)) { Event.preventDefault(); Input.click(); } });
-		Zone.addEventListener('dragover', Event => { Event.preventDefault(); if (!Busy) Zone.classList.add('drag-over'); });
-		Zone.addEventListener('dragleave', () => Zone.classList.remove('drag-over'));
-		Zone.addEventListener('drop', Event => { Event.preventDefault(); Zone.classList.remove('drag-over'); if (!Busy) SetFile(Event.dataTransfer.files[0]); });
-		Change.addEventListener('click', () => Input.click());
-		Form.elements.description.addEventListener('input', () => { document.getElementById('caption-count').textContent = `${Form.elements.description.value.length} / 2200`; });
-	}
+	Zone.addEventListener('keydown', Event => { if (['Enter', ' '].includes(Event.key)) { Event.preventDefault(); Input.click(); } });
+	Zone.addEventListener('dragover', Event => { Event.preventDefault(); if (!Busy) Zone.classList.add('drag-over'); });
+	Zone.addEventListener('dragleave', () => Zone.classList.remove('drag-over'));
+	Zone.addEventListener('drop', Event => { Event.preventDefault(); Zone.classList.remove('drag-over'); if (!Busy) SetFile(Event.dataTransfer.files[0]); });
+	Change.addEventListener('click', () => Input.click());
+	Form.elements.description.addEventListener('input', () => { document.getElementById('caption-count').textContent = `${Form.elements.description.value.length} / 2200`; });
 	function Reset() {
 		if (PreviewUrl) URL.revokeObjectURL(PreviewUrl); PreviewUrl = null; Selected = null;
 		if (Preview) { Preview.removeAttribute('src'); Preview.hidden = true; Zone.hidden = false; Change.hidden = true; Input.required = true; Name.textContent = ''; document.getElementById('caption-count').textContent = '0 / 2200'; }

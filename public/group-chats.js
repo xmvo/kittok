@@ -5,17 +5,7 @@
 	const PeoplePlus = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6"/><path d="M19 8v6M16 11h6"/></svg>';
 	const Dots = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>';
 	const Messages = { OnlyFriendsCanBeAdded: 'You can only add friends: people you follow who follow you back.', GroupNeeds2To31People: 'Pick at least 2 friends, up to 31.', OnlyTheOwnerCanRemove: 'Only the group owner can remove people.', MessageRestricted: 'You can’t send messages right now.', TryLater: 'Too many changes. Try again later.' };
-	const El = (Tag, Props = {}, ...Children) => {
-		const Node = document.createElement(Tag);
-		for (const [Key, Value] of Object.entries(Props)) {
-			if (Value === undefined || Value === null || Value === false) continue;
-			if (Key.startsWith('on')) Node.addEventListener(Key.slice(2), Value);
-			else if (Key in Node && !Key.includes('-')) Node[Key] = Value;
-			else Node.setAttribute(Key, Value === true ? '' : Value);
-		}
-		Node.append(...Children.flat().filter(Child => Child !== null && Child !== undefined && Child !== false));
-		return Node;
-	};
+	const El = (...Args) => window.KittokNames.El(...Args);
 	async function Api(Path, Method = 'GET', Body) {
 		const Response = await fetch('/api/v1/im/groups' + Path, { method: Method, headers: Body ? { 'content-type': 'application/json' } : {}, body: Body ? JSON.stringify(Body) : undefined });
 		const Data = await Response.json().catch(() => ({}));

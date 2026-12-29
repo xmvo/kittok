@@ -73,7 +73,7 @@ kbd{display:inline-grid;place-items:center;min-width:18px;height:18px;padding:0 
 .Panel{background:var(--surface);border:1px solid var(--line);border-radius:8px}
 .PanelHead{display:flex;align-items:center;flex-wrap:wrap;gap:8px 10px;padding:20px 20px 0;font:700 16px/1.3 var(--font)}
 .PanelHead .Faint{font:500 13px/1.3 var(--font);color:var(--text-4)}
-.PanelBody,.Panel.PanelBody{padding:16px 20px 20px}
+.PanelBody{padding:16px 20px 20px}
 .Panel.PanelBody{padding-top:20px}
 
 .Btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:36px;padding:0 12px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--text);font:500 14px/20px var(--font);white-space:nowrap;cursor:pointer;transition:background-color .2s,border-color .2s,color .2s,transform .12s var(--ease)}
@@ -113,8 +113,7 @@ kbd{display:inline-grid;place-items:center;min-width:18px;height:18px;padding:0 
 .Metric .Value{margin-top:10px;animation:Enter .4s var(--ease);font:700 24px/1.2 var(--display);font-variant-numeric:tabular-nums}
 .Metric .Sub{margin-top:6px;color:var(--text-4);font:500 13px/16px var(--font)}
 .Spark{display:flex;flex-direction:column;justify-content:space-between;gap:8px;padding:20px}
-.Spark svg{width:100%;height:56px}
-.Spark svg{animation:Wipe 1s var(--ease) .1s both}
+.Spark svg{width:100%;height:56px;animation:Wipe 1s var(--ease) .1s both}
 .Legend{display:flex;gap:12px;color:var(--text-3);font-size:12px}
 .Legend span{display:inline-flex;align-items:center;gap:5px}
 .Toolbar{display:flex;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:16px}
@@ -183,7 +182,7 @@ kbd{display:inline-grid;place-items:center;min-width:18px;height:18px;padding:0 
 .Decide .Scroll{display:flex;flex-direction:column;gap:20px;padding:16px 20px 20px;overflow-y:auto}
 .Decide .Foot{display:flex;gap:8px;padding:12px 20px;border-top:1px solid var(--line);border-radius:0 0 8px 8px;background:var(--surface)}
 .Step{display:flex;flex-direction:column;gap:10px}
-.Step>label,.StepTitle{display:flex;align-items:center;gap:8px;color:var(--text);font:600 14px/18px var(--font)}
+.StepTitle{display:flex;align-items:center;gap:8px;color:var(--text);font:600 14px/18px var(--font)}
 .Verdict{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .Choice{display:flex;align-items:center;gap:10px;padding:12px 14px;border:1px solid var(--line-strong);border-radius:8px;background:var(--surface);font-weight:600;text-align:left;cursor:pointer;transition:border-color .2s,background-color .2s,transform .12s var(--ease)}
 .Choice:active{transform:scale(.98)}
@@ -202,7 +201,6 @@ kbd{display:inline-grid;place-items:center;min-width:18px;height:18px;padding:0 
 .Segment button:hover{color:var(--text)}
 .Segment button.On{background:var(--on);color:var(--text);box-shadow:0 1px 2px rgba(0,0,0,.3)}
 .Segment button.On.Bad{color:var(--bad)}
-.Segment button:disabled{opacity:.35;cursor:not-allowed}
 .Hint{animation:Enter .25s var(--ease);display:flex;gap:8px;padding:10px 12px;border-radius:8px;font-size:13px;line-height:1.4}
 .Hint.Info{background:var(--blue-soft);color:var(--blue)}
 .Hint.Warn{background:var(--warn-soft);color:var(--warn)}
@@ -258,7 +256,7 @@ kbd{display:inline-grid;place-items:center;min-width:18px;height:18px;padding:0 
 .Toggles{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:0 32px}
 .ToggleRow{display:flex;flex-direction:row-reverse;justify-content:space-between;align-items:center;gap:16px;padding:14px 0;border-bottom:1px solid var(--line)}
 .ToggleRow>:not(.Switch){flex:1;min-width:0;font:500 14px/1.35 var(--font)}
-.ToggleRow small,.ToggleRow .Faint,.ToggleRow .Muted{display:block;margin-top:2px;color:var(--text-3);font:400 13px/1.4 var(--font)}
+.ToggleRow small,.ToggleRow .Faint{display:block;margin-top:2px;color:var(--text-3);font:400 13px/1.4 var(--font)}
 .MiscToggles{grid-template-columns:repeat(auto-fill,minmax(300px,1fr))}
 .Thresholds td{padding:8px 12px}
 .Thresholds input{width:72px}
@@ -337,7 +335,7 @@ input[type="checkbox"],input[type="radio"]{width:16px;height:16px;accent-color:v
 }
 @media (max-width:860px){
 	.Review,.Split,.Compare,.Columns{grid-template-columns:1fr}
-	.Stage,.Decide{position:static}
+	.Stage{position:static}
 	.Top{padding:0 16px;gap:12px}
 	.Body{padding:16px}
 	.Outdated{margin:12px 16px 0}

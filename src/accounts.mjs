@@ -15,7 +15,7 @@ export async function DeleteAccount(Pool, Config, UserId) {
 }
 
 export async function DeleteExpiredAccounts(Pool, Config) {
-	const Due = (await Pool.query('SELECT id FROM users WHERE delete_after < now() AND deactivated_at IS NOT NULL')).rows;
+	const Due = (await Pool.query('SELECT id FROM users WHERE delete_after < now() AND deactivated_at IS NOT NULL AND suspended_at IS NOT NULL')).rows;
 	for (const Row of Due) await DeleteAccount(Pool, Config, Row.id);
 	return Due.length;
 }

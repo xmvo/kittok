@@ -207,15 +207,10 @@
 				const Section = document.createElement('section');
 				const Heading = document.createElement('h2'); Heading.textContent = Collection.name;
 				const Grid = document.createElement('div'); Grid.className = 'KittokDecorationGrid';
-				for (const Decoration of Collection.items) { const Button = Tile(Decoration); Grid.append(Button); Items.push([Button, Decoration, Collection.name.toLowerCase()]); }
+				for (const Decoration of Collection.items) { const Button = Tile(Decoration); Grid.append(Button); Items.push([Button, `${Decoration.name} ${Decoration.label} ${Collection.name}`.toLowerCase()]); }
 				Section.append(Heading, Grid); List.append(Section);
 			}
-			Search.addEventListener('input', () => {
-				const Query = Search.value.trim().toLowerCase();
-				for (const [Button, Decoration, Collection] of Items) Button.hidden = Boolean(Query) && !`${Decoration.name} ${Decoration.label} ${Collection}`.toLowerCase().includes(Query);
-				for (const Section of List.querySelectorAll('section')) Section.hidden = Boolean(Query) && ![...Section.querySelectorAll('button')].some(Button => !Button.hidden && Button.dataset.id);
-				Status.textContent = Query && !Items.some(([Button]) => !Button.hidden) ? 'NoResults' : '';
-			});
+			window.KittokNames.Filter(Search, List, Status, Items);
 			Show(Lookup.decorations?.[Own] ?? null);
 			Status.textContent = ''; Search.disabled = false; Apply.disabled = false;
 			Apply.addEventListener('click', async () => {
@@ -418,9 +413,9 @@
 		if (!Missing.size) return;
 		Running = true;
 		try {
-			const Names = [...Missing];
-			for (let Start = 0; Start < Names.length; Start += 50) {
-				const Batch = Names.slice(Start, Start + 50);
+			const Wanted = [...Missing];
+			for (let Start = 0; Start < Wanted.length; Start += 50) {
+				const Batch = Wanted.slice(Start, Start + 50);
 				const Started = Date.now();
 				const Response = await fetch('/_kittok/badges?users=' + encodeURIComponent(Batch.join(',')));
 				if (!Response.ok) throw new Error('CouldntLoadBadges');
@@ -430,7 +425,7 @@
 			while (Cache.size > 500) Cache.delete(Cache.keys().next().value);
 			for (const [Host, Username] of Targets()) if (Cache.has(Username)) Render(Host, Username, Cache.get(Username).badges);
 			PaintAvatars();
-			if (Names) PaintNames();
+			PaintNames();
 			const Header = ChatHeader();
 			if (Header && Cache.has(Header[1])) MarkChat(...Header);
 		} catch {

@@ -43,10 +43,15 @@ export async function RecordEvent(Pool, UserId, Kind, Info = {}, Detail = '') {
 	await Pool.query('INSERT INTO user_events(user_id, kind, ip_hash, ip_sealed, country, language, user_agent, detail) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)', [UserId, Kind, IpHash, IpSealed, Info.country ?? null, Info.language ?? null, Info.userAgent ?? null, Detail.slice(0, 500)]);
 }
 
+export const NormalEmail = Value => {
+	const Email = String(Value ?? '').trim().toLowerCase();
+	if (Email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(Email)) throw new HttpError(400, 'InvalidEmail');
+	return Email;
+};
+
 export async function CreateUser(Pool, { username, displayName, password, role = 'member', invite, prideFlag = '', email = null }, Registration = 'closed', Operator = false, Info = {}) {
 	const Username = String(username ?? '').trim().toLowerCase();
-	const Email = email === null ? null : String(email).trim().toLowerCase();
-	if (Email !== null && (Email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(Email))) throw new HttpError(400, 'InvalidEmail');
+	const Email = email === null ? null : NormalEmail(email);
 	const DisplayName = String(displayName ?? Username).trim();
 	if (!/^[a-z0-9_]{3,24}$/.test(Username)) throw new HttpError(400, 'InvalidUsername');
 	if (DisplayName.length < 1 || DisplayName.length > 50) throw new HttpError(400, 'InvalidDisplayName');
@@ -76,9 +81,9 @@ export async function Login(Pool, Username, Password, Info = {}) {
 	Dummy ??= PasswordHash(Token());
 	const User = Result.rows[0];
 	const Valid = await PasswordMatches(Password, User?.password_hash ?? await Dummy);
-	if (User && !Valid) await RecordEvent(Pool, User.id, 'login_failed', Info);
+	if (User && !Valid) await RecordEvent(Pool, User.id, 'login_failed', { ...Info, ipConsent: null });
 	if (!User || !Valid) throw new HttpError(401, 'InvalidLogin');
-	if (User.suspended_at && User.deactivated_at && !(await Pool.query("SELECT 1 FROM moderation_decisions WHERE owner_id = $1 AND account_action = 'ban' AND reversed_at IS NULL", [User.id])).rowCount) {
+	if (User.deactivated_at && !(await Pool.query("SELECT 1 FROM moderation_decisions WHERE owner_id = $1 AND account_action = 'ban' AND reversed_at IS NULL", [User.id])).rowCount) {
 		await Pool.query('UPDATE users SET suspended_at = NULL, deactivated_at = NULL, delete_after = NULL WHERE id = $1', [User.id]);
 		await RecordEvent(Pool, User.id, 'reactivated', Info, User.delete_after ? 'Deletion canceled' : '');
 		User.suspended_at = null;
